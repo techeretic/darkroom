@@ -1,0 +1,104 @@
+"""SQLite state: one row per source image."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS photos (
+  id             INTEGER PRIMARY KEY,
+  root           TEXT NOT NULL,
+  path           TEXT NOT NULL,            -- relative to root, POSIX separators
+  size           INTEGER NOT NULL,
+  mtime          REAL NOT NULL,
+  width          INTEGER,                  -- display orientation
+  height         INTEGER,
+  taken          TEXT,                     -- ISO local time, no zone
+  make           TEXT, model TEXT, lens TEXT,
+  fnumber        REAL, exposure REAL, iso INTEGER, focal REAL,
+  has_gps        INTEGER NOT NULL DEFAULT 0,
+  raw_name       TEXT,
+  src_title      TEXT, src_caption TEXT, src_keywords TEXT,
+  folder         TEXT NOT NULL,
+  year           TEXT,
+  album          TEXT NOT NULL,
+  album_title    TEXT NOT NULL,
+  lr_pick        INTEGER, lr_rating INTEGER, lr_keywords TEXT, lr_collections TEXT,
+  status         TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'picked', 'rejected')),
+  public_id      TEXT UNIQUE,
+  title          TEXT, caption TEXT, alt TEXT, tags TEXT,
+  focus_x        REAL, focus_y REAL,
+  build          TEXT,                     -- JSON result of the last render
+  built_at       TEXT,
+  pushed_hash    TEXT, pushed_at TEXT,
+  missing        INTEGER NOT NULL DEFAULT 0,
+  first_seen     TEXT NOT NULL,
+  last_seen      TEXT NOT NULL,
+  UNIQUE (root, path)
+);
+CREATE INDEX IF NOT EXISTS photos_album ON photos(album);
+CREATE INDEX IF NOT EXISTS photos_status ON photos(status);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+
+-- Content analysis (darkroom analyze). One row per analysed photo.
+CREATE TABLE IF NOT EXISTS analysis (
+  photo_id        INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  version         TEXT NOT NULL,
+  src_size        INTEGER NOT NULL,
+  src_mtime       REAL NOT NULL,
+  category        TEXT NOT NULL,         -- people | animals | people+animals | scene
+  people          INTEGER NOT NULL,      -- persons detected
+  people_in_focus INTEGER NOT NULL,      -- persons that are sharp
+  people_role     TEXT NOT NULL,         -- subject | background | none
+  largest_person  REAL NOT NULL,         -- area fraction of the biggest person box
+  animals         INTEGER NOT NULL,
+  animal_role     TEXT NOT NULL,         -- subject | background | none
+  species         TEXT,                  -- JSON [{name, group, score, count, in_focus}]
+  scenes          TEXT,                  -- JSON [{name, score}]
+  sharpness       REAL NOT NULL,         -- sharpest-region energy of the frame (focus reference)
+  detections      TEXT NOT NULL,         -- JSON, normalised boxes
+  analyzed_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS analysis_category ON analysis(category);
+-- Face visibility for photos whose people are only in the background (darkroom analyze --faces).
+CREATE TABLE IF NOT EXISTS faces (
+  photo_id       INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  version        TEXT NOT NULL,
+  people_checked INTEGER NOT NULL,       -- background people big enough to show a face
+  visible        INTEGER NOT NULL,       -- faces found at >= min_face_px in the original
+  details        TEXT NOT NULL,          -- JSON
+  checked_at     TEXT NOT NULL
+);
+-- Whole-image CLIP embeddings (float16), for duplicates, aesthetics and text search later.
+CREATE TABLE IF NOT EXISTS embeddings (
+  photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  model    TEXT NOT NULL,
+  dim      INTEGER NOT NULL,
+  vec      BLOB NOT NULL
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA foreign_keys=ON")
+    con.executescript(SCHEMA)
+    return con
+
+
+def get_meta(con: sqlite3.Connection, key: str) -> str | None:
+    row = con.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(con: sqlite3.Connection, key: str, value: str) -> None:
+    con.execute("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (key, value))

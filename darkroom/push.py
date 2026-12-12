@@ -1,0 +1,93 @@
+"""Upload rendered files to Cloudflare R2 (S3 API). Only missing objects are sent."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+TYPES = {".avif": "image/avif", ".webp": "image/webp", ".jpg": "image/jpeg", ".json": "application/json"}
+
+
+class PushError(Exception):
+    pass
+
+
+@dataclass
+class Obj:
+    key: str
+    path: Path | None
+    size: int
+    headers: dict = field(default_factory=dict)
+    body: bytes | None = None
+
+
+def disposition(filename: str, slug: str) -> str:
+    """Downloads (wallpapers, original) get attachment; everything else displays inline."""
+    stem = Path(filename).stem
+    if stem.startswith("wall-"):
+        return f'attachment; filename="{slug}-{stem[5:]}.jpg"'
+    if stem == "original":
+        return f'attachment; filename="{slug}-original.jpg"'
+    return "inline"
+
+
+def plan(photos: list[dict], albums: list[dict], cfg) -> list[Obj]:
+    out = cfg.out_dir
+    objs: list[Obj] = []
+    for p in photos:
+        folder = out / p["base"]
+        if not folder.is_dir():
+            raise PushError(f"{p['id']}: rendered folder missing ({folder}); run `darkroom build`")
+        for f in sorted(folder.iterdir()):
+            if f.name == "build.json":
+                continue
+            objs.append(Obj(
+                key=f"{p['base']}/{f.name}", path=f, size=f.stat().st_size,
+                headers={"ContentType": TYPES[f.suffix], "CacheControl": IMMUTABLE,
+                         "ContentDisposition": disposition(f.name, p["slug"])},
+            ))
+    for name, items in (("photos.json", photos), ("albums.json", albums)):
+        body = json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
+        objs.append(Obj(key=f"manifest/{name}", path=None, size=len(body), body=body,
+                        headers={"ContentType": "application/json", "CacheControl": "public, max-age=300"}))
+    return objs
+
+
+def client(cfg):
+    import boto3
+
+    key, secret = os.environ.get("R2_ACCESS_KEY_ID"), os.environ.get("R2_SECRET_ACCESS_KEY")
+    endpoint = cfg["r2"]["endpoint"]
+    if not (key and secret and endpoint):
+        raise PushError("set [r2] endpoint in the config and R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY in the environment")
+    return boto3.client("s3", endpoint_url=endpoint, aws_access_key_id=key,
+                        aws_secret_access_key=secret, region_name="auto")
+
+
+def existing(s3, bucket: str, prefix: str) -> dict[str, int]:
+    keys: dict[str, int] = {}
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        for o in page.get("Contents", []):
+            keys[o["Key"]] = o["Size"]
+    return keys
+
+
+def missing(objs: list[Obj], remote: dict[str, int]) -> list[Obj]:
+    """Image objects are immutable (content-hashed paths); the manifest is always re-sent."""
+    return [o for o in objs if o.key.startswith("manifest/") or remote.get(o.key) != o.size]
+
+
+def upload(s3, bucket: str, objs: list[Obj], on_done=None) -> int:
+    sent = 0
+    for o in objs:
+        if o.body is not None:
+            s3.put_object(Bucket=bucket, Key=o.key, Body=o.body, **o.headers)
+        else:
+            s3.upload_file(str(o.path), bucket, o.key, ExtraArgs=o.headers)
+        sent += o.size
+        if on_done:
+            on_done(o)
+    return sent

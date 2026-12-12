@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f0c1d"/>
+      <stop offset="0.55" stop-color="#1b1530"/>
+      <stop offset="1" stop-color="#2a0f1f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.5" r="0.45">
+      <stop offset="0" stop-color="#ff3b3b" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ff3b3b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="t1" x1="0" x2="1"><stop offset="0" stop-color="#ffb199"/><stop offset="1" stop-color="#ff0844"/></linearGradient>
+    <linearGradient id="t2" x1="0" x2="1"><stop offset="0" stop-color="#f6d365"/><stop offset="1" stop-color="#fda085"/></linearGradient>
+    <linearGradient id="t3" x1="0" x2="1"><stop offset="0" stop-color="#84fab0"/><stop offset="1" stop-color="#8fd3f4"/></linearGradient>
+    <linearGradient id="t4" x1="0" x2="1"><stop offset="0" stop-color="#a18cd1"/><stop offset="1" stop-color="#fbc2eb"/></linearGradient>
+    <linearGradient id="t5" x1="0" x2="1"><stop offset="0" stop-color="#4facfe"/><stop offset="1" stop-color="#00f2fe"/></linearGradient>
+    <linearGradient id="t6" x1="0" x2="1"><stop offset="0" stop-color="#43e97b"/><stop offset="1" stop-color="#38f9d7"/></linearGradient>
+  </defs>
+  <rect width="1280" height="320" fill="url(#bg)"/>
+  <rect width="1280" height="320" fill="url(#glow)"/>
+
+  <!-- film strip -->
+  <g transform="translate(760,40) rotate(-6)">
+    <rect x="0" y="0" width="560" height="250" rx="10" fill="#08070d" opacity="0.92"/>
+    <g fill="#2b2838">
+      <rect x="18" y="12" width="22" height="14" rx="3"/><rect x="70" y="12" width="22" height="14" rx="3"/>
+      <rect x="122" y="12" width="22" height="14" rx="3"/><rect x="174" y="12" width="22" height="14" rx="3"/>
+      <rect x="226" y="12" width="22" height="14" rx="3"/><rect x="278" y="12" width="22" height="14" rx="3"/>
+      <rect x="330" y="12" width="22" height="14" rx="3"/><rect x="382" y="12" width="22" height="14" rx="3"/>
+      <rect x="434" y="12" width="22" height="14" rx="3"/><rect x="486" y="12" width="22" height="14" rx="3"/>
+      <rect x="18" y="224" width="22" height="14" rx="3"/><rect x="70" y="224" width="22" height="14" rx="3"/>
+      <rect x="122" y="224" width="22" height="14" rx="3"/><rect x="174" y="224" width="22" height="14" rx="3"/>
+      <rect x="226" y="224" width="22" height="14" rx="3"/><rect x="278" y="224" width="22" height="14" rx="3"/>
+      <rect x="330" y="224" width="22" height="14" rx="3"/><rect x="382" y="224" width="22" height="14" rx="3"/>
+      <rect x="434" y="224" width="22" height="14" rx="3"/><rect x="486" y="224" width="22" height="14" rx="3"/>
+    </g>
+    <rect x="18"  y="40" width="160" height="170" rx="6" fill="url(#t2)"/>
+    <rect x="196" y="40" width="160" height="170" rx="6" fill="url(#t5)"/>
+    <rect x="374" y="40" width="160" height="170" rx="6" fill="url(#t4)"/>
+    <!-- tiny scenes -->
+    <circle cx="140" cy="80" r="16" fill="#fff6d5" opacity="0.9"/>
+    <path d="M18 210 L70 140 L105 175 L140 125 L178 210 Z" fill="#7a2e1f" opacity="0.55"/>
+    <path d="M196 170 Q236 150 276 170 T356 170 L356 210 L196 210 Z" fill="#0b3d6b" opacity="0.55"/>
+    <path d="M250 110 q10 -10 20 0 q10 -10 20 0" stroke="#08223d" stroke-width="4" fill="none"/>
+    <circle cx="454" cy="120" r="38" fill="#ffffff" opacity="0.25"/>
+    <path d="M374 210 L420 160 L454 190 L500 140 L534 210 Z" fill="#3b1f5c" opacity="0.5"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="72" y="128" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="92" font-weight="800" fill="url(#t1)" letter-spacing="-2">darkroom</text>
+  <text x="76" y="176" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" fill="#e8e4f3" opacity="0.95">From a private photo archive</text>
+  <text x="76" y="210" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" fill="#e8e4f3" opacity="0.95">to a public, downloadable library.</text>
+  <text x="76" y="248" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" fill="#bcb5d4" opacity="0.85">Without publishing anything you didn't mean to.</text>
+  <g transform="translate(76,272)">
+    <rect width="12" height="12" rx="3" fill="url(#t2)"/><rect x="20" width="12" height="12" rx="3" fill="url(#t3)"/>
+    <rect x="40" width="12" height="12" rx="3" fill="url(#t5)"/><rect x="60" width="12" height="12" rx="3" fill="url(#t4)"/>
+    <rect x="80" width="12" height="12" rx="3" fill="url(#t1)"/><rect x="100" width="12" height="12" rx="3" fill="url(#t6)"/>
+  </g>
+</svg>

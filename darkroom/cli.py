@@ -1,0 +1,589 @@
+"""darkroom command line."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
+from rich.console import Console
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeRemainingColumn
+from rich.table import Table
+
+from . import config as config_mod
+from . import curate, db, lightroom, manifest, push as push_mod, render, scan as scan_mod
+from .util import human_bytes
+
+app = typer.Typer(no_args_is_help=True, add_completion=False,
+                  help="Index, cull, render and publish photos from a NAS to Cloudflare R2.")
+console = Console()
+err = Console(stderr=True)
+
+
+class State:
+    cfg: config_mod.Config
+    _con = None
+
+    @property
+    def con(self):
+        if self._con is None:
+            self._con = db.connect(self.cfg.db_path)
+        return self._con
+
+
+state = State()
+
+
+def fail(msg: str) -> None:
+    err.print(f"[red]error:[/red] {msg}")
+    raise typer.Exit(1)
+
+
+def _progress() -> Progress:
+    return Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(),
+                    TimeRemainingColumn(), console=console, transient=True)
+
+
+@app.callback()
+def main(config: Annotated[Optional[Path], typer.Option("--config", "-c", help="darkroom.toml path")] = None):
+    try:
+        state.cfg = config_mod.load(config)
+    except config_mod.ConfigError as e:
+        fail(str(e))
+
+
+@app.command()
+def init(path: Annotated[Path, typer.Argument()] = Path("~/.config/darkroom/darkroom.toml").expanduser()):
+    """Write a starter config."""
+    if path.exists():
+        fail(f"{path} already exists")
+    example = Path(__file__).resolve().parent.parent / "darkroom.example.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(example.read_text() if example.exists() else "[sources]\nroots = []\n")
+    console.print(f"wrote {path}")
+
+
+@app.command()
+def scan(no_lightroom: Annotated[bool, typer.Option("--no-lightroom")] = False,
+         force_lightroom: Annotated[bool, typer.Option("--force-lightroom", help="Re-read catalogs even if unchanged")] = False):
+    """Index the source folders (read-only) and import Lightroom picks/ratings."""
+    with _progress() as prog:
+        task = prog.add_task("reading metadata", total=None)
+        try:
+            stats = scan_mod.scan(state.con, state.cfg, lambda d, t: prog.update(task, completed=d, total=t))
+        except scan_mod.ScanError as e:
+            fail(str(e))
+    console.print(f"{stats['files']} files: {stats['new']} new, {stats['changed']} changed, "
+                  f"{stats['unchanged']} unchanged, {stats['missing']} missing")
+    if stats["gps"]:
+        console.print(f"{stats['gps']} source files carry GPS (always stripped on build)")
+    catalogs = state.cfg.catalogs
+    if catalogs and not no_lightroom:
+        with console.status(f"reading {len(catalogs)} Lightroom catalog(s)"):
+            lr = lightroom.import_catalogs(state.con, catalogs, force=force_lightroom)
+        for cat, e in lr.get("errors", []):
+            err.print(f"[yellow]skipped Lightroom catalog[/yellow] {cat}: {e}")
+        if lr["skipped"]:
+            console.print("Lightroom catalogs unchanged since last scan")
+        else:
+            console.print(f"Lightroom: {lr['matched']} matched, {lr['picks']} flagged picks, {lr['rated']} rated")
+
+
+@app.command()
+def albums(year: Annotated[Optional[str], typer.Option(help="Only this year")] = None):
+    """Albums with file, pick and build counts."""
+    q = ("SELECT album, album_title, year, count(*) n, sum(status='picked') picked, "
+         "sum(status='picked' AND build IS NOT NULL) built, sum(lr_pick=1) lrp, "
+         "group_concat(DISTINCT folder) folders FROM photos WHERE missing = 0 "
+         + ("AND year = ? " if year else "") + "GROUP BY album ORDER BY year DESC, album")
+    t = Table("album", "title", "files", "picked", "built", "LR picks", "folders")
+    for r in state.con.execute(q, (year,) if year else ()):
+        t.add_row(r["album"], r["album_title"], str(r["n"]), str(r["picked"] or ""), str(r["built"] or ""),
+                  str(r["lrp"] or ""), r["folders"])
+    console.print(t)
+
+
+PatternsArg = Annotated[Optional[list[str]], typer.Argument(help="Path globs (relative to the root) or public ids")]
+AlbumOpt = Annotated[Optional[str], typer.Option("--album", "-a", help="Album slug or glob")]
+LrPickOpt = Annotated[bool, typer.Option("--lr-pick", help="Flagged as pick in Lightroom")]
+LrRatingOpt = Annotated[Optional[int], typer.Option("--lr-rating", help="At least this many stars")]
+LrCollOpt = Annotated[Optional[str], typer.Option("--lr-collection")]
+LrKwOpt = Annotated[Optional[str], typer.Option("--lr-keyword")]
+CatOpt = Annotated[Optional[str], typer.Option("--category", help="people | animals | people+animals | scene")]
+PeopleOpt = Annotated[Optional[str], typer.Option("--people", help="none | any | background | subject | hidden (no visible face; needs analyze --faces)")]
+SpeciesOpt = Annotated[Optional[str], typer.Option("--species", help="Species or group, e.g. eagle, bird, insect")]
+SceneOpt = Annotated[Optional[str], typer.Option("--scene", help="Scene tag, e.g. sunset, night sky")]
+DryOpt = Annotated[bool, typer.Option("--dry-run", "-n")]
+
+
+@app.command("ls")
+def list_photos(
+    patterns: Annotated[Optional[list[str]], typer.Argument(help="Path globs or public ids")] = None,
+    album: Annotated[Optional[str], typer.Option("--album", "-a")] = None,
+    status: Annotated[Optional[str], typer.Option("--status", "-s", help="new | picked | rejected")] = None,
+    category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None, scene: SceneOpt = None,
+    limit: Annotated[int, typer.Option("--limit", "-n")] = 50,
+):
+    """List photos, with what analysis found in them."""
+    rows = _selection(patterns, album, category=category, people=people, species=species, scene=scene,
+                      status=status, require_filter=False)
+    found = curate.analysis_by_photo(state.con)
+    t = Table("id", "status", "path", "taken", "LR", "content", "species / scene")
+    for r in rows[:limit]:
+        lr = ("P" if r["lr_pick"] == 1 else "") + ("★" * (r["lr_rating"] or 0))
+        a = found.get(r["id"])
+        content, detail = "", ""
+        if a:
+            content = a["category"] + (f" · {a['people']}p" if a["people"] else "")
+            sp = json.loads(a["species"] or "[]")
+            sc = json.loads(a["scenes"] or "[]")
+            detail = ", ".join(f"{s['name']}×{s['count']}" if s["count"] > 1 else s["name"] for s in sp[:3]) \
+                or (sc[0]["name"] if sc else "")
+        t.add_row(r["public_id"] or "", r["status"], r["path"], (r["taken"] or "")[:10], lr, content, detail)
+    console.print(t)
+    if len(rows) > limit:
+        console.print(f"… {len(rows) - limit} more (use --limit)")
+
+
+def _selection(patterns, album, lr_pick=False, lr_rating=None, lr_collection=None, lr_keyword=None,
+               category=None, people=None, species=None, scene=None, status=None, require_filter=True):
+    try:
+        return curate.select(state.con, tuple(patterns or ()), album=album, status=status, lr_pick=lr_pick,
+                             lr_rating=lr_rating, lr_collection=lr_collection, lr_keyword=lr_keyword,
+                             category=category, people=people, species=species, scene=scene,
+                             require_filter=require_filter)
+    except curate.SelectError as e:
+        fail(str(e))
+
+
+
+
+def _apply(status: str, verb: str, rows, dry_run: bool):
+    if not rows:
+        fail("nothing matched")
+    if dry_run:
+        for r in rows[:20]:
+            console.print(f"  {r['path']}")
+        console.print(f"would {verb} {len(rows)} photo(s)")
+        return
+    n = curate.set_status(state.con, rows, status)
+    console.print(f"{verb}: {n} changed ({len(rows)} matched)")
+
+
+@app.command()
+def pick(patterns: PatternsArg = None, album: AlbumOpt = None, lr_pick: LrPickOpt = False,
+         lr_rating: LrRatingOpt = None, lr_collection: LrCollOpt = None, lr_keyword: LrKwOpt = None,
+         category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None, scene: SceneOpt = None,
+         allow_people: Annotated[bool, typer.Option("--allow-people", help="Also pick photos whose subject is a person")] = False,
+         dry_run: DryOpt = False):
+    """Mark photos for publishing (gives each a permanent public id).
+
+    Photos where a person is the in-focus subject are held back unless --allow-people is given.
+    """
+    rows = _selection(patterns, album, lr_pick, lr_rating, lr_collection, lr_keyword, category, people, species, scene)
+    if not allow_people and rows:
+        held, ok, unknown = curate.people_subjects(state.con, rows)
+        if held:
+            console.print(f"[yellow]held back {len(held)} photo(s) with a person as the subject[/yellow] "
+                          "(review them, then pick with --allow-people)")
+        if unknown:
+            console.print(f"[yellow]{len(unknown)} photo(s) not analysed yet, so not checked for people[/yellow] "
+                          "(run `darkroom analyze`)")
+        rows = ok + unknown
+    _apply("picked", "picked", rows, dry_run)
+
+
+@app.command()
+def reject(patterns: PatternsArg = None, album: AlbumOpt = None, lr_pick: LrPickOpt = False,
+           lr_rating: LrRatingOpt = None, lr_collection: LrCollOpt = None, lr_keyword: LrKwOpt = None,
+           category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None, scene: SceneOpt = None,
+           dry_run: DryOpt = False):
+    """Mark photos as never to publish."""
+    _apply("rejected", "rejected", _selection(patterns, album, lr_pick, lr_rating, lr_collection, lr_keyword,
+                                              category, people, species, scene), dry_run)
+
+
+@app.command()
+def unpick(patterns: PatternsArg = None, album: AlbumOpt = None, category: CatOpt = None, people: PeopleOpt = None,
+           species: SpeciesOpt = None, scene: SceneOpt = None, dry_run: DryOpt = False):
+    """Return photos to undecided. Their public id is kept in case they come back."""
+    _apply("new", "reset", _selection(patterns, album, category=category, people=people, species=species,
+                                      scene=scene), dry_run)
+
+
+@app.command("set")
+def set_fields(
+    photo: Annotated[str, typer.Argument(help="Public id or exact relative path")],
+    title: Annotated[Optional[str], typer.Option()] = None,
+    caption: Annotated[Optional[str], typer.Option()] = None,
+    alt: Annotated[Optional[str], typer.Option(help="Alt text for screen readers")] = None,
+    tags: Annotated[Optional[str], typer.Option(help="Comma-separated")] = None,
+    focus: Annotated[Optional[str], typer.Option(help="Focal point x,y in 0..1 for wallpaper/og crops")] = None,
+    clear_focus: Annotated[bool, typer.Option("--clear-focus")] = False,
+):
+    """Set title, caption, alt text, tags or crop focal point."""
+    row = state.con.execute("SELECT * FROM photos WHERE public_id = ? OR path = ?", (photo, photo)).fetchone()
+    if row is None:
+        fail(f"no photo {photo!r}")
+    fxy = None
+    if focus:
+        try:
+            fx, fy = (float(v) for v in focus.split(","))
+            fxy = (fx, fy)
+        except ValueError:
+            fail("--focus takes x,y such as 0.3,0.6")
+    try:
+        curate.annotate(state.con, row, title=title, caption=caption, alt=alt,
+                        tags=[t.strip() for t in tags.split(",") if t.strip()] if tags is not None else None,
+                        focus=fxy, clear_focus=clear_focus)
+    except curate.SelectError as e:
+        fail(str(e))
+    console.print(f"updated {row['public_id'] or row['path']}")
+
+
+@app.command()
+def build(
+    patterns: PatternsArg = None,
+    album: AlbumOpt = None,
+    jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Re-render even if up to date")] = False,
+):
+    """Render picked photos: web sizes, wallpapers, og card, scrubbed original."""
+    rows = curate.select(state.con, tuple(patterns or ()), album=album, status="picked", require_filter=False)
+    if not rows:
+        fail("no picked photos match; use `darkroom pick` first")
+    with _progress() as prog:
+        todo = [r for r in rows if force or render.needs_build(r, state.cfg, state.cfg.out_dir)]
+        task = prog.add_task("rendering", total=len(todo))
+        stats = render.build_rows(state.con, state.cfg, todo, jobs=jobs or state.cfg["render"]["jobs"],
+                                  force=force, on_done=lambda r, e: prog.advance(task))
+    console.print(f"built {stats['built']}, up to date {len(rows) - len(todo)}, "
+                  f"{human_bytes(stats['bytes'])} written to {state.cfg.out_dir}")
+    for path, e in stats["errors"]:
+        err.print(f"[red]failed[/red] {path}: {e}")
+    if stats["errors"]:
+        raise typer.Exit(1)
+
+
+@app.command("manifest")
+def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Folder for photos.json/albums.json")] = None):
+    """Write photos.json and albums.json for the site."""
+    photos, albums_ = manifest.build(state.con, state.cfg)
+    errors = manifest.validate(photos, albums_)
+    if errors:
+        for e in errors[:20]:
+            err.print(f"[red]invalid[/red] {e}")
+        raise typer.Exit(1)
+    pp, ap = manifest.write(photos, albums_, out or state.cfg.manifest_dir)
+    console.print(f"{len(photos)} photos in {len(albums_)} albums → {pp}, {ap}")
+    stale = state.con.execute(
+        "SELECT count(*) FROM photos WHERE status='picked' AND missing=0 AND build IS NULL").fetchone()[0]
+    if stale:
+        console.print(f"[yellow]{stale} picked photo(s) not built yet are left out; run `darkroom build`[/yellow]")
+
+
+@app.command()
+def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload (default is a dry run)")] = False):
+    """Upload missing rendered files and the manifest to R2. Dry run unless --yes."""
+    photos, albums_ = manifest.build(state.con, state.cfg)
+    errors = manifest.validate(photos, albums_)
+    if errors:
+        fail(f"manifest invalid ({errors[0]}); run `darkroom manifest` for details")
+    try:
+        objs = push_mod.plan(photos, albums_, state.cfg)
+    except push_mod.PushError as e:
+        fail(str(e))
+    bucket = state.cfg["r2"]["bucket"]
+    try:
+        s3 = push_mod.client(state.cfg)
+        remote = push_mod.existing(s3, bucket, state.cfg["r2"]["prefix"] + "/")
+    except push_mod.PushError as e:
+        if yes:
+            fail(str(e))
+        console.print(f"[yellow]{e}[/yellow]\n(dry run without R2 access: counting every object as missing)")
+        s3, remote = None, {}
+    todo = push_mod.missing(objs, remote)
+    size = sum(o.size for o in todo)
+    console.print(f"{len(photos)} photos → {len(objs)} objects; {len(todo)} to upload ({human_bytes(size)}) "
+                  f"to r2://{bucket} ({state.cfg['r2']['cdn']})")
+    if not yes:
+        for o in todo[:8]:
+            console.print(f"  {o.key}  [dim]{o.headers.get('ContentDisposition', '')}[/dim]")
+        console.print("dry run: pass --yes to upload")
+        return
+    with _progress() as prog:
+        task = prog.add_task("uploading", total=len(todo))
+        push_mod.upload(s3, bucket, todo, on_done=lambda o: prog.advance(task))
+    stamp = db.now()
+    for p in photos:
+        state.con.execute("UPDATE photos SET pushed_hash = ?, pushed_at = ? WHERE public_id = ?",
+                          (p["base"].rsplit("/", 1)[-1], stamp, p["id"]))
+    state.con.commit()
+    console.print(f"uploaded {len(todo)} objects ({human_bytes(size)})")
+
+
+@app.command()
+def verify():
+    """Scan every rendered file for private metadata (GPS, serials, edit history)."""
+    out = state.cfg.out_dir
+    if not out.exists():
+        fail(f"nothing rendered yet in {out}")
+    with console.status("checking rendered files"):
+        leaks = render.privacy_leaks(out)
+    if leaks:
+        for line in leaks[:50]:
+            err.print(f"[red]leak[/red] {line}")
+        raise typer.Exit(1)
+    console.print("no private metadata found in rendered files")
+
+
+@app.command()
+def status():
+    """Counts per stage."""
+    con = state.con
+    c = Counter({r[0]: r[1] for r in con.execute(
+        "SELECT status, count(*) FROM photos WHERE missing = 0 GROUP BY status")})
+    built = con.execute("SELECT count(*) FROM photos WHERE status='picked' AND build IS NOT NULL").fetchone()[0]
+    pushed = con.execute("SELECT count(*) FROM photos WHERE status='picked' AND pushed_hash IS NOT NULL "
+                         "AND pushed_hash = json_extract(build, '$.hash')").fetchone()[0]
+    missing = con.execute("SELECT count(*) FROM photos WHERE missing = 1").fetchone()[0]
+    out_bytes = sum(json.loads(r[0])["bytes"] for r in con.execute(
+        "SELECT build FROM photos WHERE status='picked' AND build IS NOT NULL"))
+    t = Table("stage", "count")
+    for label, n in [("indexed", sum(c.values())), ("undecided", c["new"]), ("picked", c["picked"]),
+                     ("rejected", c["rejected"]), ("built", built), ("pushed (current)", pushed),
+                     ("missing from NAS", missing)]:
+        t.add_row(label, str(n))
+    analysed = con.execute("SELECT count(*) FROM analysis a JOIN photos p ON p.id = a.photo_id WHERE p.missing = 0").fetchone()[0]
+    t.add_row("analysed", str(analysed))
+    console.print(t)
+    risky = con.execute("SELECT count(*) FROM photos p JOIN analysis a ON a.photo_id = p.id "
+                        "WHERE p.status = 'picked' AND a.people_role = 'subject'").fetchone()[0]
+    if risky:
+        console.print(f"[yellow]{risky} picked photo(s) have a person as the subject[/yellow] "
+                      "(darkroom ls -s picked --people subject)")
+    console.print(f"rendered size of picks: {human_bytes(out_bytes)}  ·  db {state.cfg.db_path}  ·  out {state.cfg.out_dir}")
+
+
+@app.command()
+def analyze(
+    patterns: PatternsArg = None,
+    album: AlbumOpt = None,
+    status_: Annotated[Optional[str], typer.Option("--status", "-s", help="Only new | picked | rejected")] = None,
+    device: Annotated[Optional[str], typer.Option(help="cuda, cuda:1 or cpu")] = None,
+    batch: Annotated[Optional[int], typer.Option("--batch", "-b")] = None,
+    limit: Annotated[Optional[int], typer.Option("--limit", "-n", help="At most this many photos")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Re-analyse even if up to date")] = False,
+    faces: Annotated[bool, typer.Option("--faces", help="Face-check every photo without a person as subject (YuNet, CPU)")] = False,
+    rescore: Annotated[bool, typer.Option("--rescore", help="Re-apply subject/background rules to stored detections")] = False,
+):
+    """Find people (in focus or not), animals and their species, and scene types. Needs the GPU extra."""
+    try:
+        from . import analyze as an
+    except ImportError:
+        fail("analysis needs the extra dependencies: uv sync --extra analyze")
+    if device:
+        state.cfg["analyze"]["device"] = device
+    if batch:
+        state.cfg["analyze"]["batch"] = batch
+    rows = curate.select(state.con, tuple(patterns or ()), album=album, status=status_, require_filter=False)
+    if rescore:
+        console.print(f"re-scored: {an.rescore(state.con, state.cfg)} photo(s) changed category")
+        return
+    todo = an.pending(state.con, rows, force)
+    if faces:
+        _run_faces(an, {r["id"] for r in rows}, todo)
+        return
+    if limit is not None:
+        todo = todo[:limit]
+    if not todo:
+        console.print(f"all {len(rows)} matching photos are already analysed")
+        return
+    console.print(f"analysing {len(todo)} photo(s) ({len(rows) - len(todo)} already done) on "
+                  f"{state.cfg['analyze']['device']}")
+    with _progress() as prog:
+        task = prog.add_task("loading models", total=len(todo))
+        try:
+            stats = an.analyze_rows(state.con, state.cfg, todo,
+                                    on_batch=lambda n: prog.update(task, advance=n, description="analysing"))
+        except an.AnalyzeError as e:
+            fail(str(e))
+    console.print(f"analysed {stats['analyzed']}")
+    for path, e in stats["errors"]:
+        err.print(f"[red]failed[/red] {path}: {e}")
+    if stats["errors"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def report(
+    album: AlbumOpt = None,
+    by_album: Annotated[bool, typer.Option("--albums", help="Add a per-album breakdown")] = False,
+    top: Annotated[int, typer.Option(help="Rows in the species and scene tables")] = 25,
+    json_out: Annotated[Optional[Path], typer.Option("--json", help="Also write the full report as JSON")] = None,
+):
+    """What is in the archive: people vs no people, animals by species, scene types."""
+    con = state.con
+    rows = con.execute(
+        "SELECT p.album, p.album_title, p.year, a.* FROM analysis a JOIN photos p ON p.id = a.photo_id "
+        "WHERE p.missing = 0" + (" AND p.album GLOB ?" if album else ""), (album,) if album else ()).fetchall()
+    total = con.execute("SELECT count(*) FROM photos WHERE missing = 0").fetchone()[0]
+    if not rows:
+        fail("nothing analysed yet; run `darkroom analyze`")
+    n = len(rows)
+    pct = lambda k: f"{100 * k / n:.0f}%"
+    cats = Counter(r["category"] for r in rows)
+    roles = Counter(r["people_role"] for r in rows)
+    species: dict[str, dict] = {}
+    scenes: Counter = Counter()
+    albums: dict[str, dict] = {}
+    for r in rows:
+        for s in json.loads(r["species"] or "[]"):
+            e = species.setdefault(s["name"], {"group": s.get("group"), "photos": 0, "in_focus": 0, "albums": Counter()})
+            e["photos"] += 1
+            e["in_focus"] += bool(s["in_focus"])
+            e["albums"][r["album"]] += 1
+        sc = json.loads(r["scenes"] or "[]")
+        if sc:
+            scenes[sc[0]["name"]] += 1
+        a = albums.setdefault(r["album"], {"title": r["album_title"], "n": 0, "cats": Counter(), "species": Counter(),
+                                          "scenes": Counter()})
+        a["n"] += 1
+        a["cats"][r["category"]] += 1
+        for s in json.loads(r["species"] or "[]"):
+            a["species"][s["name"]] += 1
+        if sc:
+            a["scenes"][sc[0]["name"]] += 1
+
+    console.print(f"[bold]{n}[/bold] of {total} photos analysed" + (f" in {album}" if album else ""))
+    t = Table("what's in the photo", "photos", "share")
+    for label, key in [("people are the subject", "people"), ("animals are the subject", "animals"),
+                       ("people and animals", "people+animals"), ("no person or animal subject", "scene")]:
+        t.add_row(label, str(cats[key]), pct(cats[key]))
+    console.print(t)
+    t = Table("people", "photos", "share")
+    no_people = sum(1 for r in rows if r["people"] == 0)
+    for label, k in [("no people at all", no_people), ("people only in the background / out of focus", roles["background"]),
+                     ("a person in focus as the subject", roles["subject"])]:
+        t.add_row(label, str(k), pct(k))
+    animals_only = sum(1 for r in rows if r["animal_role"] == "subject" and r["people"] == 0)
+    t.add_row("animals with no people anywhere", str(animals_only), pct(animals_only))
+    console.print(t)
+    t = Table("species", "group", "photos", "in focus", "top albums")
+    for name, e in sorted(species.items(), key=lambda kv: -kv[1]["photos"])[:top]:
+        t.add_row(name, e["group"] or "", str(e["photos"]), str(e["in_focus"]),
+                  ", ".join(a for a, _ in e["albums"].most_common(3)))
+    console.print(t)
+    t = Table("main scene", "photos")
+    for name, k in scenes.most_common(top):
+        t.add_row(name, str(k))
+    console.print(t)
+    if by_album:
+        t = Table("album", "photos", "people", "animals", "scene", "top species", "top scene")
+        for slug, a in sorted(albums.items(), reverse=True):
+            t.add_row(slug, str(a["n"]), str(a["cats"]["people"] + a["cats"]["people+animals"]),
+                      str(a["cats"]["animals"] + a["cats"]["people+animals"]), str(a["cats"]["scene"]),
+                      ", ".join(x for x, _ in a["species"].most_common(2)),
+                      a["scenes"].most_common(1)[0][0] if a["scenes"] else "")
+        console.print(t)
+    if json_out:
+        json_out.write_text(json.dumps({
+            "analysed": n, "indexed": total, "categories": cats, "people_roles": roles,
+            "no_people": no_people, "animals_only": animals_only,
+            "species": {k: {**v, "albums": dict(v["albums"])} for k, v in species.items()},
+            "scenes": dict(scenes),
+            "albums": {k: {"title": v["title"], "photos": v["n"], "categories": dict(v["cats"]),
+                           "species": dict(v["species"]), "scenes": dict(v["scenes"])} for k, v in albums.items()},
+        }, indent=1, default=dict))
+        console.print(f"wrote {json_out}")
+
+
+@app.command()
+def inspect(
+    photo: Annotated[str, typer.Argument(help="Public id or relative path")],
+    out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Write a JPEG with the detections drawn on it")] = None,
+):
+    """Show what analysis found in one photo (and optionally draw it)."""
+    row = state.con.execute("SELECT * FROM photos WHERE public_id = ? OR path = ?", (photo, photo)).fetchone()
+    if row is None:
+        fail(f"no photo {photo!r}")
+    a = state.con.execute("SELECT * FROM analysis WHERE photo_id = ?", (row["id"],)).fetchone()
+    if a is None:
+        fail("not analysed yet; run `darkroom analyze` on it")
+    console.print(f"[bold]{row['path']}[/bold]  {a['category']}  ·  people {a['people']} "
+                  f"({a['people_in_focus']} in focus, role {a['people_role']})  ·  animals {a['animals']} "
+                  f"(role {a['animal_role']})  ·  frame sharpness {a['sharpness']}")
+    t = Table("kind", "label", "score", "area", "sharp vs frame", "role")
+    for d in json.loads(a["detections"]):
+        label = d.get("species") and f"{d['species']} ({d['group']}, {d['species_score']:.2f})" or d["label"]
+        t.add_row(d["kind"], label, f"{d['score']:.2f}", f"{d['area'] * 100:.1f}%", f"{d['sharp_rel']:.2f}", d["role"])
+    console.print(t)
+    console.print("scenes: " + ", ".join(f"{s['name']} {s['score']:.2f}" for s in json.loads(a["scenes"] or "[]")))
+    if out:
+        from . import analyze as an
+        console.print(f"wrote {an.draw_overlay(row, a, out)}")
+
+
+def _run_faces(an, ids: set[int], pending_rows) -> None:
+    if pending_rows:
+        fail(f"{len(pending_rows)} photo(s) are not analysed yet; run `darkroom analyze` first")
+    rows = [r for r in an.face_candidates(state.con) if r["id"] in ids]
+    if not rows:
+        console.print("no background-people photos left to face-check")
+        return
+    console.print(f"face-checking {len(rows)} photo(s) without a person as the subject")
+    with _progress() as prog:
+        task = prog.add_task("face check", total=len(rows))
+        try:
+            stats = an.check_faces(state.con, state.cfg, rows, on_photo=lambda: prog.advance(task))
+        except an.AnalyzeError as e:
+            fail(str(e))
+    console.print(f"checked {stats['checked']}: {stats['visible']} with a visible face, "
+                  f"{stats['checked'] - stats['visible']} with none")
+    for path, e in stats["errors"]:
+        err.print(f"[red]failed[/red] {path}: {e}")
+
+
+@app.command()
+def stage(
+    dest: Annotated[Path, typer.Argument(help="Folder to copy into, e.g. ~/photo-staging")],
+    sets: Annotated[Optional[list[str]], typer.Option("--set", help="animals | no-people | background-people (repeatable)")] = None,
+    album: AlbumOpt = None,
+    jobs: Annotated[int, typer.Option("--jobs", "-j")] = 4,
+    dry_run: DryOpt = False,
+):
+    """Copy photos with no visible people (animals, empty scenes, faceless background people) for upload planning."""
+    from . import stage as st
+
+    chosen = tuple(sets or st.SETS)
+    bad = [x for x in chosen if x not in st.SETS]
+    if bad:
+        fail(f"unknown set {bad[0]!r}; choose from {', '.join(st.SETS)}")
+    items, skipped = st.plan(state.con, chosen, album)
+    by_set = Counter(i["set"] for i in items)
+    size = sum(i["row"]["size"] for i in items)
+    t = Table("set", "photos", "size")
+    for name in st.SETS:
+        if by_set[name]:
+            t.add_row(name, str(by_set[name]), human_bytes(sum(i["row"]["size"] for i in items if i["set"] == name)))
+    t.add_row("[bold]total[/bold]", str(len(items)), human_bytes(size))
+    console.print(t)
+    for reason, k in sorted(skipped.items(), key=lambda kv: -kv[1]):
+        console.print(f"  not staged: {k} — {reason}")
+    if dry_run or not items:
+        return
+    dest = dest.expanduser()
+    with _progress() as prog:
+        task = prog.add_task("copying", total=len(items))
+        stats = st.copy(items, dest, jobs=jobs, on_done=lambda: prog.advance(task))
+    csv_path, readme = st.write_index(items, skipped, dest)
+    console.print(f"copied {stats['copied']} ({human_bytes(stats['bytes'])}), {stats['skipped']} already there → {dest}")
+    console.print(f"index: {csv_path}, summary: {readme}")
+    for path, e in stats["errors"]:
+        err.print(f"[red]failed[/red] {path}: {e}")
+
+
+if __name__ == "__main__":
+    app()

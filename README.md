@@ -1,0 +1,474 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="darkroom: from a private photo archive to a public, downloadable library" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/techeretic/darkroom/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/techeretic/darkroom/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white">
+  <img alt="uv" src="https://img.shields.io/badge/packaged%20with-uv-DE5FE9?logo=uv&logoColor=white">
+  <img alt="libvips" src="https://img.shields.io/badge/libvips-8.15%2B-F59E0B">
+  <img alt="Cloudflare R2" src="https://img.shields.io/badge/images-Cloudflare%20R2-F38020?logo=cloudflare&logoColor=white">
+  <img alt="PyTorch (optional)" src="https://img.shields.io/badge/analysis-PyTorch-EE4C2C?logo=pytorch&logoColor=white">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-8B5CF6">
+  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-22C55E"></a>
+</p>
+
+<p align="center">
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-workflow">Workflow</a> ·
+  <a href="#-privacy-and-safety">Privacy</a> ·
+  <a href="#-the-manifest">Manifest</a> ·
+  <a href="docs/DECISIONS.md">Decisions</a>
+</p>
+
+---
+
+**darkroom** is a command-line tool for photographers who keep their edited photos on a NAS or local
+disk and want to show the best of them on a static website. It works out what is in every photo,
+helps you shortlist, renders every size a modern gallery needs, strips private metadata, uploads to
+**Cloudflare R2**, and writes a small JSON manifest that any static site generator (Astro, Hugo,
+Eleventy…) can turn into pages.
+
+| | |
+|---|---|
+| 🔎 **Index** | Scans `<year>/<event>/` export folders read-only and imports Lightroom Classic picks, ratings, keywords and collections. |
+| 🧠 **Understand** | Finds people (in focus or background), animals by species, scene types and visible faces, all on your own GPU. |
+| ✅ **Shortlist** | Filters such as `--people hidden --species bird --scene sunset`, with a people guard that holds back portraits. |
+| 🖼️ **Render** | AVIF + WebP from 480 to 3840 px, 4K/ultrawide/phone wallpapers, share cards and a scrubbed full-size original. |
+| ☁️ **Publish** | Content-addressed uploads to R2 that are cached forever, plus `photos.json` for your site. |
+
+## 🎯 Goals
+
+<table>
+<tr><th>✅ darkroom will</th><th>❌ darkroom won't</th></tr>
+<tr><td valign="top">
+
+1. **Never leak.** No GPS, serials, edit history, folder names or recognisable people unless you decide otherwise. Checks **fail** the build rather than warn.
+2. **Never touch the originals.** Sources and catalogs are only read.
+3. **Make downloads first-class.** Wallpapers and full-size originals in one click, with no egress bill.
+4. **Stay out of the site's way.** It produces images and a manifest, nothing more.
+5. **Run on your hardware.** No photo leaves the machine until you push it.
+
+</td><td valign="top">
+
+- Edit photos or replace Lightroom: it starts from finished exports.
+- Build the website or theme: that's a separate repo reading `photos.json`.
+- Back up or sync the archive.
+- Recognise *who* is in a photo. It only detects *that* a face is visible.
+
+</td></tr>
+</table>
+
+> [!NOTE]
+> **Status: alpha (0.1).** Working: scan, Lightroom import, analysis, face check, staging, pick,
+> build, manifest and verify. `push` is implemented and dry-run tested. Coming next: burst and
+> near-duplicate grouping, an aesthetic score and a local review UI.
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    subgraph local["🏠  Your machine (nothing leaves until push)"]
+        direction LR
+        ARC[("📁 Photo archive<br/><i>read-only</i>")]
+        CAT["📒 Lightroom catalogs<br/><i>temp copy</i>"]
+        DB[("🗃️ SQLite index")]
+        AN["🧠 analyze<br/>people · animals · faces"]
+        PK["✅ pick"]
+        BU["🖼️ build<br/>sizes · wallpapers · scrub"]
+        MF["📄 manifest"]
+        ST["📦 stage<br/>planning copies"]
+    end
+    subgraph web["☁️  Published"]
+        R2[("Cloudflare R2<br/>img.example.com")]
+        SITE["🌐 Static site<br/>GitHub Pages"]
+    end
+    ARC -- scan --> DB
+    CAT -. picks & ratings .-> DB
+    DB <--> AN
+    DB --> PK --> BU -- push --> R2
+    BU --> MF -- photos.json --> SITE
+    DB -.-> ST
+    R2 -- images --> SITE
+
+    classDef src fill:#fde68a,stroke:#d97706,color:#1f2937
+    classDef store fill:#bae6fd,stroke:#0284c7,color:#0f172a
+    classDef step fill:#ddd6fe,stroke:#7c3aed,color:#1e1b4b
+    classDef pub fill:#bbf7d0,stroke:#16a34a,color:#052e16
+    classDef side fill:#e5e7eb,stroke:#6b7280,color:#111827
+    class ARC,CAT src
+    class DB store
+    class AN,PK,BU,MF step
+    class R2,SITE pub
+    class ST side
+```
+
+## 🚀 Quick start
+
+**1. Install the system tools**
+
+```bash
+# Debian / Ubuntu
+sudo apt install libvips-dev libvips-tools libimage-exiftool-perl python3-dev
+# macOS
+brew install vips exiftool
+```
+
+**2. Install darkroom**
+
+```bash
+git clone https://github.com/techeretic/darkroom && cd darkroom
+uv sync                     # core
+uv sync --extra analyze     # + content analysis (PyTorch, transformers, OpenCV)
+uv run darkroom init        # writes ~/.config/darkroom/darkroom.toml
+```
+
+**3. Configure.** Set at least `[sources] roots`, `[privacy] artist` / `copyright` and `[r2]`. Every
+key is documented in [`darkroom.example.toml`](darkroom.example.toml).
+
+> [!TIP]
+> Unknown config keys are an error, so a typo never passes silently. Use `-c path/to/darkroom.toml`
+> to keep several configs.
+
+<details>
+<summary><b>Requirements</b></summary>
+
+| Need | For |
+|---|---|
+| Linux or macOS, Python ≥ 3.12, [uv](https://docs.astral.sh/uv/) | everything |
+| libvips ≥ 8.15 with AVIF (libheif + an AV1 encoder), exiftool | `build`, `scan` |
+| NVIDIA GPU with ~4 GB of free VRAM (CPU works, slowly); ~3 GB of wheels and ~2.5 GB of weights on first run | `analyze` |
+| A Cloudflare R2 bucket and an API token scoped to it | `push` |
+
+</details>
+
+## 🔧 Workflow
+
+The examples assume `uv run` or an activated venv.
+
+### 1 · Index
+
+```bash
+darkroom scan                  # walk the roots and import Lightroom metadata
+darkroom albums --year 2025    # albums with file / picked / built counts
+darkroom ls -a 2025-alaska     # photos in one album
+darkroom status                # counts per stage
+```
+
+Folders become albums: `2025/2025-07-01_Alaska` becomes album **`2025-alaska`**, titled *Alaska*
+(override titles with `[albums.overrides]`). Rescans take seconds, and files that vanish are marked
+missing, never forgotten.
+
+### 2 · Analyse <sub>(optional, GPU)</sub>
+
+```bash
+darkroom analyze               # ~0.15 s per photo on a recent GPU
+darkroom analyze --faces       # full-resolution face check
+darkroom report --albums       # what's in the archive, per album
+darkroom inspect <id> -o check.jpg   # draw the detections (green = subject, orange = background)
+```
+
+| Recorded | How |
+|---|---|
+| 🧍 **People**: in focus? subject? | RT-DETR boxes; Laplacian energy per 32 px tile compared with the sharpest part of the frame; size rules. Anyone filling ≥ 10 % of the frame is always a subject. |
+| 🦅 **Animals** and **species** | OWLv2 open-vocabulary boxes ("a bird", "an insect", "a sea creature"…) plus COCO animals; CLIP names each crop from about 250 species. Crops closer to a flower, rock or statue are dropped. |
+| 🏷️ **Category** | `people` · `animals` · `people+animals` · `scene` |
+| 🌅 **Scenes** | CLIP zero-shot, top 3 of about 50 tags (sunset, waterfall, night sky…) |
+| 🙂 **Visible faces** | YuNet over the whole frame plus each person cropped from the full-size original; ≥ 32 px counts as recognisable |
+| 🧬 **Embedding** | CLIP vector, kept for duplicate grouping and text search |
+
+The GPU is assumed to be **shared**: analysis enforces `max_vram_gb` (default 4) and refuses to
+start if that much isn't free. Results are versioned, so improving the rules only re-runs what
+changed, and `analyze --rescore` re-applies them without reading any images. Add your own
+vocabulary with `[analyze] species_extra` and `scenes_extra`.
+
+### 3 · Shortlist
+
+Filters combine on `ls`, `pick`, `reject` and `unpick`:
+
+```bash
+darkroom ls   --people none --scene sunset
+darkroom ls   --category animals --species bird     # a species, or a group: bird, mammal, insect, sea life…
+darkroom pick -a 2025-alaska --lr-pick              # also --lr-rating 4, --lr-collection, --lr-keyword
+darkroom pick --people hidden                       # no recognisable person anywhere
+darkroom pick "2025/*Alaska/DSC0*"                  # path globs or public ids
+darkroom reject <id-or-glob>
+darkroom unpick <id-or-glob>
+darkroom set  <id> --title "Fog over the ridge" --alt "…" --tags fog,coast --focus 0.3,0.6
+```
+
+| `--people` | Meaning |
+|---|---|
+| `none` | no person detected |
+| `background` | people present, none of them the subject |
+| `subject` | a person is the subject |
+| `any` | at least one person |
+| `hidden` | no person as subject **and** a clean face check (needs `analyze --faces`) |
+
+Picking gives a photo a permanent 6-character public id (`/p/7k2qmx`) that survives re-edits.
+
+> [!IMPORTANT]
+> **People guard:** `pick` holds back any photo whose subject is a person unless you add
+> `--allow-people`, and `status` warns if one is already picked.
+
+<details>
+<summary><b>📦 Staging: copy safe candidates somewhere to browse or plan</b></summary>
+
+```bash
+darkroom stage ~/photo-staging --dry-run   # counts and sizes per set
+darkroom stage ~/photo-staging             # copy (idempotent)
+```
+
+```text
+photo-staging/
+├── animals/<album>/…            no people; an animal is the subject
+├── no-people/<album>/…          landscapes, cities, flowers…
+├── background-people/<album>/…  only small or out-of-focus people, no visible face
+├── staging.csv                  one row per photo, with species and scenes
+└── README.md                    rules, totals, top species, albums
+```
+
+⚠️ **Staged files are plain copies that still carry GPS and other private metadata.** Never upload
+from staging; publish through `build` and `push`.
+
+</details>
+
+### 4 · Build
+
+```bash
+darkroom build -j 3     # render picked photos; up-to-date ones are skipped
+darkroom verify         # re-scan every rendered file for private metadata
+```
+
+```mermaid
+flowchart LR
+    SRC["📷 Edited export<br/>e.g. 45 MP JPEG"]
+    SRC --> W["🖼️ 480 → 3840 px<br/>AVIF + WebP"]
+    SRC --> WP["🖥️ Wallpapers<br/>4K · ultrawide · phone"]
+    SRC --> OG["🔗 og.jpg<br/>1200×630 share card"]
+    SRC --> OR["💾 original.jpg<br/>lossless re-wrap<br/>allow-listed metadata"]
+    W & WP & OG & OR --> CHK{"🔒 leak check<br/>GPS · serials · history"}
+    CHK -- clean --> OUT[("out/p/&lt;id&gt;/&lt;hash&gt;/")]
+    CHK -- leak --> FAIL["⛔ build fails"]
+
+    classDef src fill:#fde68a,stroke:#d97706,color:#1f2937
+    classDef file fill:#ddd6fe,stroke:#7c3aed,color:#1e1b4b
+    classDef ok fill:#bbf7d0,stroke:#16a34a,color:#052e16
+    classDef bad fill:#fecaca,stroke:#dc2626,color:#450a0a
+    classDef gate fill:#bae6fd,stroke:#0284c7,color:#0f172a
+    class SRC src
+    class W,WP,OG,OR file
+    class OUT ok
+    class FAIL bad
+    class CHK gate
+```
+
+| File | Metadata kept | Served with |
+|---|---|---|
+| `w480…w3840.avif` / `.webp` | none | inline · immutable |
+| `wall-3840x2160.jpg` · `wall-5120x2160.jpg` · `wall-1290x2796.jpg`¹ | credit + licence | `attachment; filename="<slug>-3840x2160.jpg"` |
+| `og.jpg` | none | inline |
+| `original.jpg` | camera, lens, exposure, date, ICC + credit + licence | `attachment` |
+
+<sub>¹ Only when the photo is big enough (never upscaled). Cropped around the subject, or around your `--focus` point.</sub>
+
+`<hash>` covers the source bytes, the render and privacy settings and the focal point, so any change
+produces a new folder and every object is cached for a year (`immutable`). Browsers ignore
+`Content-Disposition` for `<img>`, so the same original displays in a viewer *and* downloads from a
+button. Budget about **26 MB per photo** for a 45 MP camera, three quarters of it the original.
+
+### 5 · Publish
+
+```bash
+darkroom manifest       # photos.json + albums.json into [site] manifest_dir
+darkroom push           # dry run: list what would upload
+darkroom push --yes     # upload missing objects, then the manifest
+```
+
+`push` only sends objects the bucket doesn't have yet. Credentials come from the environment:
+
+```bash
+export R2_ACCESS_KEY_ID=…        # an R2 token scoped to the one bucket
+export R2_SECRET_ACCESS_KEY=…
+```
+
+> [!TIP]
+> Serve the bucket from a custom domain (`img.<your domain>`, with the zone on Cloudflare), keep the
+> public `r2.dev` URL switched off, and allow `GET` from your site's origin in the bucket's CORS rules.
+
+## 🔒 Privacy and safety
+
+Which photos count as safe for `--people hidden` and `stage`:
+
+```mermaid
+flowchart LR
+    P["📷 Photo"] --> Q1{"Is a person the subject?<br/><i>in focus, or ≥ 10% of the frame</i>"}
+    Q1 -- yes --> H["✋ Held back<br/>pick needs<br/>--allow-people"]
+    Q1 -- no --> Q2{"Any face ≥ 32 px<br/>in the full-size original?"}
+    Q2 -- yes --> X["🚫 Not safe<br/>excluded from<br/>hidden / stage"]
+    Q2 -- no --> Q3{"Any people at all?"}
+    Q3 -- "only in the background" --> BG["🚶 background-people"]
+    Q3 -- none --> Q4{"Is an animal the subject?"}
+    Q4 -- yes --> AN["🦅 animals"]
+    Q4 -- no --> NP["🏔️ no-people"]
+
+    classDef q fill:#bae6fd,stroke:#0284c7,color:#0f172a
+    classDef stop fill:#fecaca,stroke:#dc2626,color:#450a0a
+    classDef ok fill:#bbf7d0,stroke:#16a34a,color:#052e16
+    classDef start fill:#fde68a,stroke:#d97706,color:#1f2937
+    class Q1,Q2,Q3,Q4 q
+    class H,X stop
+    class BG,AN,NP ok
+    class P start
+```
+
+| Risk | What darkroom does |
+|---|---|
+| 📍 Location in EXIF/XMP | Metadata is rebuilt from an allow-list (`[privacy] keep_exif`). GPS, serials, owner, XMP history and develop settings are dropped. Every build re-reads its output and **fails** on a leak; `verify` re-checks everything. |
+| 🗂️ Folder and file names | Published paths are `p/<id>/<hash>/…` only. |
+| 🧑‍🤝‍🧑 People who never agreed to be online | The people guard and the face check above. False alarms are accepted: losing one photo is cheaper than publishing a face. |
+| 🖱️ Publishing by accident | Nothing is built or uploaded unless picked; `push` is a dry run without `--yes`. |
+| 💽 Damaging the archive | Sources are opened read-only; catalogs are copied to a temp dir first. |
+| 🔑 Credentials | R2 keys come only from environment variables. `darkroom.toml`, `.env`, databases and render output are git-ignored. |
+
+> [!WARNING]
+> The people checks are heuristics on top of ML models. They reduce risk; they don't guarantee
+> anything. Look at what you picked (`darkroom inspect`, or your site's preview) before pushing
+> anything sensitive.
+
+## 📄 The manifest
+
+`photos.json` is the **only** contract between darkroom and your site. It holds one record per photo,
+newest first. On disk it's one compact record per line; it's formatted here for reading:
+
+```json
+[
+  {
+    "id": "7k2qmx",
+    "slug": "fog-over-the-ridge",
+    "title": "Fog over the ridge",
+    "caption": null,
+    "alt": "Fog over the ridge",
+    "album": "2025-alaska",
+    "taken": "2025-07-01",
+    "width": 6000,
+    "height": 4000,
+    "base": "p/7k2qmx/3f9a1c0d2e",
+    "widths": [480, 960, 1600, 2560, 3840],
+    "formats": ["avif", "webp"],
+    "lqip": "data:image/webp;base64,UklGRk…",
+    "color": "#5b6b7a",
+    "exif": {
+      "camera": "Sony α9 III",
+      "lens": "FE 70-200mm F2.8 GM OSS II",
+      "focal": 200,
+      "aperture": 16.0,
+      "shutter": "1/400",
+      "iso": 2000
+    },
+    "wallpapers": {
+      "desktop": "wall-3840x2160.jpg",
+      "ultrawide": "wall-5120x2160.jpg"
+    },
+    "og": "og.jpg",
+    "original": {
+      "file": "original.jpg",
+      "bytes": 24117248
+    },
+    "license": "CC-BY-4.0",
+    "tags": ["fog", "coast"]
+  }
+]
+```
+
+`albums.json`:
+
+```json
+[
+  {
+    "id": "2025-alaska",
+    "title": "Alaska",
+    "year": "2025",
+    "count": 42,
+    "cover": "7k2qmx"
+  }
+]
+```
+
+An image URL is `<cdn>/<base>/w<width>.<format>`, which maps straight onto `<picture>`:
+
+```html
+<picture>
+  <source type="image/avif" srcset="https://img.example.com/p/7k2qmx/3f9a1c0d2e/w960.avif 960w,
+                                    https://img.example.com/p/7k2qmx/3f9a1c0d2e/w1600.avif 1600w">
+  <img src="https://img.example.com/p/7k2qmx/3f9a1c0d2e/w1600.webp"
+       width="6000" height="4000" alt="Fog over the ridge"
+       style="background:#5b6b7a" loading="lazy">
+</picture>
+<a href="https://img.example.com/p/7k2qmx/3f9a1c0d2e/original.jpg">Download full size</a>
+```
+
+`lqip` (a tiny blurred preview) and `color` give instant placeholders while the real image loads.
+
+## 📚 Reference
+
+<details>
+<summary><b>🗄️ Where darkroom keeps things</b></summary>
+
+| Path | What |
+|---|---|
+| `~/.config/darkroom/darkroom.toml` | configuration (no secrets) |
+| `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings (`[paths] state`) |
+| `~/.local/share/darkroom/out/` | rendered files, mirroring the bucket layout (`[paths] out`) |
+| `~/.cache/huggingface`, `~/.cache/darkroom/models` | model weights |
+
+Picks and public ids live in the database, so back it up once you publish.
+
+</details>
+
+<details>
+<summary><b>🤖 Models</b></summary>
+
+All models run locally; weights download from their publishers on first use.
+
+| Task | Model | Licence |
+|---|---|---|
+| People | [RT-DETRv2 R50](https://huggingface.co/PekingU/rtdetr_v2_r50vd) | Apache-2.0 |
+| Animals (open vocabulary) | [OWLv2 base](https://huggingface.co/google/owlv2-base-patch16-ensemble) | Apache-2.0 |
+| Species, scenes, embeddings | [CLIP ViT-L/14](https://huggingface.co/openai/clip-vit-large-patch14) | MIT |
+| Faces | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (OpenCV Zoo) | MIT |
+
+**Known limits:** close relatives get swapped (river and sea otter, dove and pigeon). The group (bird,
+mammal, insect…) is reliable; the species is a strong suggestion. Animals under about 24 px at
+analysis size are kept only when the detector is very confident.
+
+</details>
+
+<details>
+<summary><b>🧑‍💻 Development</b></summary>
+
+```bash
+uv sync --extra analyze
+uv run pytest -q        # synthetic photos; needs libvips + exiftool, no GPU or network
+```
+
+| Module | Role |
+|---|---|
+| `scan.py` · `lightroom.py` | index the archive, import catalogs |
+| `analyze.py` · `labels.py` | people, animals, species, scenes, faces |
+| `curate.py` · `stage.py` | filters, pick rules, staging |
+| `render.py` | build and privacy scrubbing |
+| `manifest.py` · `push.py` | site contract, R2 upload |
+| `cli.py` | Typer commands |
+
+Bump `analyze_version.py` when analysis output changes, and record design changes in
+[docs/DECISIONS.md](docs/DECISIONS.md).
+
+</details>
+
+## ⚖️ Licence
+
+darkroom is released under the [Apache License 2.0](LICENSE). The licence covers the code only:
+your photos stay yours, and the licence you publish them under is set separately in
+`[privacy] license` (CC BY 4.0 by default).

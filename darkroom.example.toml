@@ -1,0 +1,48 @@
+# darkroom configuration. Copy to ~/.config/darkroom/darkroom.toml (or run `darkroom init`).
+# Relative paths are resolved from this file's folder.
+
+[sources]
+# Folders of *edited exports*. <year>/<event>/ folders become albums.
+roots = ["/mnt/nas/photos/Edited"]
+# Lightroom Classic catalogs (globs ok); read from a temp copy for picks, ratings, keywords, collections.
+lightroom = ["/mnt/nas/photos/RAWs/*/*/*.lrcat"]
+lightroom_exclude = ["temporary*"]
+# exclude = ["_gsdata_", ".*", "@eaDir", "#recycle", "*.tmp"]
+
+[albums.overrides]
+# "2025/*_Alaska" = "Alaska"
+
+[render]
+# widths = [480, 960, 1600, 2560, 3840]
+# formats = ["avif", "webp"]
+# wallpapers = { desktop = "3840x2160", ultrawide = "5120x2160", phone = "1290x2796" }
+# jobs = 3
+
+[privacy]
+artist = "Your Name"
+copyright = "© Your Name"
+license = "CC-BY-4.0"
+license_url = "https://creativecommons.org/licenses/by/4.0/"
+
+[r2]
+bucket = "photos"
+endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
+cdn = "https://img.example.com"
+# Keys come from the environment: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+
+[paths]
+# state = "~/.local/share/darkroom"
+# out = ""   # rendered files, default <state>/out
+
+[site]
+manifest_dir = "~/photos-site/src/data"   # where the site repo reads photos.json / albums.json
+
+[analyze]
+# Optional; needs `uv sync --extra analyze` and an NVIDIA GPU (or device = "cpu", slow).
+# device = "cuda"
+# max_vram_gb = 4.0          # hard cap; analysis refuses to start if this much isn't free
+# focus_ratio = 0.3          # region sharpness vs the sharpest part of the frame to count as in focus
+# person_dominant_area = 0.10  # a person this big is always the subject
+# min_face_px = 32           # faces smaller than this in the original are not recognisable
+# species_extra = { "Steller's sea eagle" = "bird" }
+# scenes_extra = ["northern lights"]

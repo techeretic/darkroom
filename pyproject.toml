@@ -1,0 +1,46 @@
+[project]
+name = "darkroom"
+version = "0.1.0"
+description = "Index, cull, render and publish photos from a NAS to Cloudflare R2, with a JSON manifest for a static site."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Prathamesh Shetye" }]
+keywords = ["photography", "gallery", "cloudflare-r2", "static-site", "exif", "privacy", "libvips"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics",
+]
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "rich>=13",
+    "pyvips>=2.2",
+    "boto3>=1.35",
+]
+
+[project.optional-dependencies]
+# GPU content analysis (people / animals / species / scenes). `uv sync --extra analyze`
+analyze = [
+    "torch>=2.8",
+    "transformers>=4.52",
+    "numpy>=2",
+    "pillow>=11",
+    "scipy>=1.14",   # OWLv2 image processor
+    "opencv-python-headless>=4.10",  # YuNet face detector
+]
+
+[project.scripts]
+darkroom = "darkroom.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "numpy>=2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+/manifest/
+/out/
+darkroom.toml
+*.db
+.env
+dist/
