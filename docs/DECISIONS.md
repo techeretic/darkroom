@@ -27,6 +27,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-018](#d-018) | Aesthetic score from the LAION predictor, collapsed to one weight vector | Accepted |
 | [D-019](#d-019) | Site on a dedicated domain's apex, images on its `img.` subdomain | Accepted |
 | [D-020](#d-020) | Review in a private preview gallery served by the standard library | Accepted |
+| [D-021](#d-021) | The photo licence is each site's choice; CC BY 4.0 stays only the default | Accepted |
 
 ---
 
@@ -182,3 +183,11 @@ binds to localhost by default and must only ever listen on a private address; a 
 header blocks other websites from posting to it.
 *Alternatives:* FastAPI + htmx (nicer for forms, but two more dependencies for a two-endpoint tool),
 reviewing contact sheets (no full-size check), uploading candidates to the bucket (publishes them).
+
+### D-021
+**The photo licence and credit are each site's own setting; CC BY 4.0 stays only the default.**
+`[privacy] artist`, `copyright`, `license` and `license_url` are written into every wallpaper and
+original and into the manifest, so they must be settled before the first upload: files already
+published keep whatever they were built with. The first deployment chose CC BY-NC 4.0 (free
+non-commercial use with credit), which supersedes the proposal in D-003 for that site only.
+Blank captions and titles are dropped from the manifest instead of being published as whitespace.

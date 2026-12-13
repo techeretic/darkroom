@@ -23,7 +23,7 @@ def camera_name(make: str | None, model: str | None, names: dict[str, str]) -> s
 
 def photo_entry(row: sqlite3.Row, cfg) -> dict:
     b = json.loads(row["build"])
-    title = row["title"] or row["src_title"] or row["album_title"]
+    title = (row["title"] or row["src_title"] or "").strip() or row["album_title"]
     tags = json.loads(row["tags"]) if row["tags"] else [
         t for t in (row["lr_keywords"] or row["src_keywords"] or "").split("|") if t
     ]
@@ -39,7 +39,7 @@ def photo_entry(row: sqlite3.Row, cfg) -> dict:
         "id": row["public_id"],
         "slug": slugify(title),
         "title": title,
-        "caption": row["caption"] or row["src_caption"],
+        "caption": (row["caption"] or row["src_caption"] or "").strip() or None,
         "album": row["album"],
         "taken": row["taken"][:10] if row["taken"] else None,
         "width": b["width"],
