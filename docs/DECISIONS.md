@@ -23,6 +23,9 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-014](#d-014) | Keep a decision log | Accepted |
 | [D-015](#d-015) | Dominant-person rule and a dedicated face detector on every candidate | Accepted |
 | [D-016](#d-016) | Open source under Apache-2.0, starting from a clean history | Accepted |
+| [D-017](#d-017) | Burst and near-duplicate groups from stored embeddings, with a layout check | Accepted |
+| [D-018](#d-018) | Aesthetic score from the LAION predictor, collapsed to one weight vector | Accepted |
+| [D-019](#d-019) | Site on a dedicated domain's apex, images on its `img.` subdomain | Accepted |
 
 ---
 
@@ -155,3 +158,14 @@ On a 9,000-photo archive, the top 24 were wallpaper-grade landscapes and the bot
 placards, product shots and soft snapshots. It is a ranking aid within an album, never an auto-pick.
 *Alternatives:* zero-shot CLIP prompts ("a beautiful photo"), which are weaker, or training a head,
 which is unnecessary when a permissively licensed one exists.
+
+### D-019
+**The site lives on the apex of a dedicated domain; images on its `img.` subdomain, same Cloudflare zone.**
+One zone holds both, so TLS, caching and the R2 custom domain are managed in one place, and image
+URLs never change if the site engine or host does. The zone enforces HTTPS, TLS 1.2 or newer and
+strict origin certificates. The GitHub Pages records (apex A/AAAA, `www` CNAME) are DNS-only so
+GitHub can issue the site certificate, and are added only after the domain is verified on the
+GitHub account: pointing a domain at GitHub Pages before a repository claims it lets anyone claim it.
+The bucket's public `r2.dev` URL stays off; images are reachable only through the custom domain.
+*Alternatives:* a subdomain of an existing domain (mixes the photo site into another site's zone),
+images on a second domain (two zones and certificates for no gain).
