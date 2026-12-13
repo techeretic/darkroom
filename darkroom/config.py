@@ -59,6 +59,7 @@ DEFAULTS: dict = {
         "endpoint": "",  # https://<account id>.r2.cloudflarestorage.com
         "cdn": "https://img.example.com",
         "prefix": "p",
+        "upload_jobs": 8,
     },
     "paths": {
         "state": "~/.local/share/darkroom",  # SQLite database

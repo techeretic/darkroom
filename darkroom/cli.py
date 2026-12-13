@@ -373,7 +373,9 @@ def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", he
 @app.command()
 def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload (default is a dry run)")] = False,
          prune: Annotated[bool, typer.Option("--prune", help="Afterwards, delete remote images the manifest no "
-                                                           "longer uses (old renders, unpicked photos)")] = False):
+                                                           "longer uses (old renders, unpicked photos)")] = False,
+         jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Files to upload at once "
+                                                                         "(default: \\[r2] upload_jobs)")] = None):
     """Upload missing rendered files and the manifest to R2. Dry run unless --yes.
 
     With --prune, objects under the image prefix that the new manifest doesn't reference are deleted after
@@ -413,7 +415,11 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
         return
     with _progress() as prog:
         task = prog.add_task("uploading", total=len(todo))
-        push_mod.upload(s3, bucket, todo, on_done=lambda o: prog.advance(task))
+        try:
+            push_mod.upload(s3, bucket, todo, on_done=lambda o: prog.advance(task),
+                            jobs=jobs or state.cfg["r2"]["upload_jobs"])
+        except Exception as e:  # nothing past the failure is published: the manifest goes last
+            fail(f"upload failed, manifest not updated: {e}")
     stamp = db.now()
     for p in photos:
         state.con.execute("UPDATE photos SET pushed_hash = ?, pushed_at = ? WHERE public_id = ?",

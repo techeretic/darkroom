@@ -28,6 +28,7 @@ license_url = "https://creativecommons.org/licenses/by/4.0/"
 bucket = "photos"
 endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
 cdn = "https://img.example.com"
+upload_jobs = 8          # files uploaded at once; raise it if your upload link has room
 # Keys come from the environment: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 
 [paths]

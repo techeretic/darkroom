@@ -206,3 +206,38 @@ def test_unknown_config_key(tmp_path):
     f.write_text("[render]\nwidht = [1]\n")
     with pytest.raises(config.ConfigError):
         config.load(f)
+
+
+def test_upload_sends_manifest_last_and_not_after_a_failure(tmp_path):
+    import threading
+
+    files = []
+    for i in range(20):
+        f = tmp_path / f"w{i}.avif"
+        f.write_bytes(b"x" * (i + 1))
+        files.append(push.Obj(key=f"p/a/h/w{i}.avif", path=f, size=i + 1))
+    objs = files + [push.Obj(key="manifest/photos.json", path=None, size=2, body=b"[]")]
+
+    class FakeS3:
+        def __init__(self, fail_on=None):
+            self.order, self.lock, self.fail_on = [], threading.Lock(), fail_on
+
+        def upload_file(self, path, bucket, key, ExtraArgs=None):
+            if key == self.fail_on:
+                raise OSError("network down")
+            with self.lock:
+                self.order.append(key)
+
+        def put_object(self, Bucket, Key, Body, **headers):
+            with self.lock:
+                self.order.append(Key)
+
+    s3 = FakeS3()
+    assert push.upload(s3, "b", objs, jobs=6) == sum(o.size for o in objs)
+    assert len(s3.order) == 21 and s3.order[-1] == "manifest/photos.json"
+
+    s3 = FakeS3(fail_on="p/a/h/w7.avif")
+    with pytest.raises(OSError):
+        push.upload(s3, "b", objs, jobs=6)
+    assert "manifest/photos.json" not in s3.order
+

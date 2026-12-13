@@ -340,7 +340,9 @@ darkroom push --yes --prune   # …then delete images the manifest no longer use
 
 `push` only sends objects the bucket doesn't have yet. Re-rendering (a new licence, credit, focal
 point or quality setting) writes new content-hashed folders, and unpicking or rejecting a photo
-drops it from the manifest; `--prune` removes what is left behind, after the new manifest is up. Credentials come from the environment:
+drops it from the manifest; `--prune` removes what is left behind, after the new manifest is up.
+Images go up several at a time (`[r2] upload_jobs`, default 8, or `--jobs`); the manifest is sent
+last and only if every image succeeded. Credentials come from the environment:
 
 ```bash
 export R2_ACCESS_KEY_ID=…        # an R2 token scoped to the one bucket

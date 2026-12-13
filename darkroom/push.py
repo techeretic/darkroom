@@ -101,13 +101,39 @@ def delete(s3, bucket: str, keys: list[str], on_done=None) -> int:
     return gone
 
 
-def upload(s3, bucket: str, objs: list[Obj], on_done=None) -> int:
+def _put(s3, bucket: str, o: Obj) -> None:
+    if o.body is not None:
+        s3.put_object(Bucket=bucket, Key=o.key, Body=o.body, **o.headers)
+    else:
+        s3.upload_file(str(o.path), bucket, o.key, ExtraArgs=o.headers)
+
+
+def upload(s3, bucket: str, objs: list[Obj], on_done=None, jobs: int = 8) -> int:
+    """Send image files `jobs` at a time, then the manifest last, only once every image is up.
+
+    If any image fails, the error is raised before the manifest is touched, so the published
+    manifest never references a file that isn't there.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    images = [o for o in objs if not o.key.startswith("manifest/")]
+    manifests = [o for o in objs if o.key.startswith("manifest/")]
     sent = 0
-    for o in objs:
-        if o.body is not None:
-            s3.put_object(Bucket=bucket, Key=o.key, Body=o.body, **o.headers)
-        else:
-            s3.upload_file(str(o.path), bucket, o.key, ExtraArgs=o.headers)
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        futures = {pool.submit(_put, s3, bucket, o): o for o in images}
+        try:
+            for fut in as_completed(futures):
+                fut.result()
+                o = futures[fut]
+                sent += o.size
+                if on_done:
+                    on_done(o)
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
+    for o in manifests:
+        _put(s3, bucket, o)
         sent += o.size
         if on_done:
             on_done(o)
