@@ -267,6 +267,24 @@ from staging; publish through `build` and `push`.
 
 </details>
 
+#### 👀 Preview before you pick
+
+`preview` renders candidates with the exact publish pipeline (web sizes, wallpapers, scrubbed
+original) into a private gallery. It picks nothing and uploads nothing; the people guard applies.
+
+```bash
+darkroom preview --people hidden --best-of-group --min-score 6            # build the gallery
+darkroom preview --people hidden --best-of-group --min-score 6 --serve    # …and browse it
+darkroom preview --no-build --host 192.168.1.50 --port 8790               # serve to your LAN only
+```
+
+In the viewer, <kbd>←</kbd> <kbd>→</kbd> browse, <kbd>K</kbd> keeps (picks), <kbd>X</kbd> skips
+(rejects), <kbd>U</kbd> returns a photo to undecided and <kbd>F</kbd> loads the full-size original.
+
+> [!WARNING]
+> The preview server has no login. Keep it on `localhost` or a private network address; never expose it
+> to the internet.
+
 ### 5 · Build
 
 ```bash
@@ -454,6 +472,7 @@ An image URL is `<cdn>/<base>/w<width>.<format>`, which maps straight onto `<pic
 | `~/.config/darkroom/darkroom.toml` | configuration (no secrets) |
 | `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings, layouts (`[paths] state`) |
 | `~/.local/share/darkroom/out/` | rendered files, mirroring the bucket layout (`[paths] out`) |
+| `~/.local/share/darkroom/preview/` | private preview gallery (safe to delete) |
 | `~/.cache/huggingface`, `~/.cache/darkroom/models` | model weights |
 
 Picks and public ids live in the database, so back it up once you publish.
@@ -493,7 +512,7 @@ uv run pytest -q        # synthetic photos; needs libvips + exiftool, no GPU or 
 | `scan.py` · `lightroom.py` | index the archive, import catalogs |
 | `analyze.py` · `labels.py` | people, animals, species, scenes, faces |
 | `similar.py` · `aesthetic.py` · `sheet.py` | groups and keepers, aesthetic score, contact sheets |
-| `curate.py` · `stage.py` | filters, pick rules, staging |
+| `curate.py` · `stage.py` · `preview.py` | filters, pick rules, staging, preview gallery |
 | `render.py` | build and privacy scrubbing |
 | `manifest.py` · `push.py` | site contract, R2 upload |
 | `cli.py` | Typer commands |

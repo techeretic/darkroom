@@ -299,6 +299,60 @@ def build(
         raise typer.Exit(1)
 
 
+@app.command()
+def preview(
+    patterns: PatternsArg = None, album: AlbumOpt = None, category: CatOpt = None, people: PeopleOpt = None,
+    species: SpeciesOpt = None, scene: SceneOpt = None, best_of_group: BestOpt = False,
+    min_score: MinScoreOpt = None,
+    status: Annotated[Optional[str], typer.Option(help="Only photos with this status: new | picked | rejected")] = None,
+    allow_people: Annotated[bool, typer.Option("--allow-people", help="Include photos whose subject is a person")] = False,
+    out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Gallery folder (default: <state>/preview)")] = None,
+    jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
+    serve: Annotated[bool, typer.Option("--serve", help="Serve the gallery after building, with keep / skip")] = False,
+    no_build: Annotated[bool, typer.Option("--no-build", help="Serve the existing gallery without rebuilding")] = False,
+    host: Annotated[str, typer.Option(help="Address to listen on; keep it private (localhost or a LAN address)")] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 8790,
+):
+    """Render candidates exactly as they would be published into a private gallery; nothing is uploaded or picked.
+
+    With --serve, K / X / U in the viewer mark photos picked / rejected / undecided.
+    """
+    from . import preview as pv
+
+    folder = (out or pv.preview_dir(state.cfg)).expanduser()
+    if not no_build:
+        rows = _selection(patterns, album, category=category, people=people, species=species, scene=scene,
+                          status=status, best_of_group=best_of_group, min_score=min_score)
+        if not allow_people and rows:
+            held, ok, unknown = curate.people_subjects(state.con, rows)
+            if held:
+                console.print(f"[yellow]left out {len(held)} photo(s) with a person as the subject[/yellow]")
+            if unknown:
+                console.print(f"[yellow]left out {len(unknown)} photo(s) not analysed yet[/yellow] (run `darkroom analyze`)")
+            rows = ok
+        if not rows:
+            fail("nothing matched")
+        with _progress() as prog:
+            task = prog.add_task("rendering preview", total=len(rows))
+            stats = pv.build(state.con, state.cfg, rows, folder, jobs=jobs or state.cfg["render"]["jobs"],
+                             on_done=lambda: prog.advance(task))
+        console.print(f"{stats['photos']} photos, {human_bytes(stats['bytes'])} in {folder}")
+        for path, e in stats["errors"]:
+            err.print(f"[red]failed[/red] {path}: {e}")
+    if serve or no_build:
+        try:
+            server = pv.make_server(state.cfg, folder, host, port)
+        except (FileNotFoundError, OSError) as e:
+            fail(str(e))
+        console.print(f"serving http://{host}:{port}/  (Ctrl-C to stop)")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+
+
 @app.command("manifest")
 def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Folder for photos.json/albums.json")] = None):
     """Write photos.json and albums.json for the site."""

@@ -26,6 +26,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-017](#d-017) | Burst and near-duplicate groups from stored embeddings, with a layout check | Accepted |
 | [D-018](#d-018) | Aesthetic score from the LAION predictor, collapsed to one weight vector | Accepted |
 | [D-019](#d-019) | Site on a dedicated domain's apex, images on its `img.` subdomain | Accepted |
+| [D-020](#d-020) | Review in a private preview gallery served by the standard library | Accepted |
 
 ---
 
@@ -169,3 +170,15 @@ GitHub account: pointing a domain at GitHub Pages before a repository claims it 
 The bucket's public `r2.dev` URL stays off; images are reachable only through the custom domain.
 *Alternatives:* a subdomain of an existing domain (mixes the photo site into another site's zone),
 images on a second domain (two zones and certificates for no gain).
+
+### D-020
+**Review happens in a private preview gallery, rendered with the publish pipeline and served by the
+Python standard library.** `preview` renders candidates exactly as they would be published into a
+separate folder, so what you judge is what would ship, and the privacy check runs on it too. It never
+picks or uploads; the owner's keep / skip in the viewer is what changes a photo's status, and the
+people guard still refuses to pick a photo whose subject is a person. The server is a small
+`http.server` with two JSON endpoints: no framework, no new dependencies. It has no login, so it
+binds to localhost by default and must only ever listen on a private address; a custom request
+header blocks other websites from posting to it.
+*Alternatives:* FastAPI + htmx (nicer for forms, but two more dependencies for a two-endpoint tool),
+reviewing contact sheets (no full-size check), uploading candidates to the bucket (publishes them).
