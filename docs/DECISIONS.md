@@ -10,7 +10,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-001](#d-001) | The site is static and hosted on GitHub Pages | Accepted |
 | [D-002](#d-002) | Images are served from Cloudflare R2 on a custom domain | Accepted |
 | [D-003](#d-003) | Downloads are allowed, under CC BY 4.0 by default | Proposed |
-| [D-004](#d-004) | Site engine (Astro or Hugo) is the site's business, not darkroom's | Open |
+| [D-004](#d-004) | Site engine (Astro or Hugo) is the site's business, not darkroom's | Accepted (the first site chose Astro) |
 | [D-005](#d-005) | The pipeline is a separate Python project managed with uv | Accepted |
 | [D-006](#d-006) | Native tools (libvips, exiftool) come from the OS package manager | Accepted |
 | [D-007](#d-007) | First milestone: scan, build, manifest; upload as a dry run | Accepted |
