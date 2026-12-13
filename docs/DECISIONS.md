@@ -29,6 +29,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-020](#d-020) | Review in a private preview gallery served by the standard library | Accepted |
 | [D-021](#d-021) | The photo licence is each site's choice; CC BY 4.0 stays only the default | Accepted |
 | [D-022](#d-022) | `push --prune` removes images the manifest no longer uses, after the upload | Accepted |
+| [D-023](#d-023) | Album titles may hide places; renamed titles fix download names in place | Accepted |
 
 ---
 
@@ -203,3 +204,12 @@ object, and the dry run lists what would be deleted. The first deployment used i
 from CC BY-NC 4.0 to CC BY 4.0, which superseded the licence named in D-021.
 *Alternatives:* a bucket lifecycle rule (can't tell used from unused objects), deleting before
 uploading (a window where the manifest points at nothing).
+
+### D-023
+**Album titles are public, so they may be generalised; a rename fixes download names in place.**
+Folder names often reveal more than the photos do: a run of local trail, park and "backyard" albums
+maps out where someone lives even with GPS removed. `[albums.overrides]` maps folder globs to public
+titles (same title and year means one album), which also merges multi-day folders and fixes typos
+without touching the archive. Because download file names come from the title, `push
+--refresh-headers` rewrites `Content-Disposition` on objects already in the bucket by copying them
+onto themselves: no image is re-uploaded. A CDN in front of the bucket may need its cache purged.
