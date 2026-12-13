@@ -30,6 +30,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-021](#d-021) | The photo licence is each site's choice; CC BY 4.0 stays only the default | Accepted |
 | [D-022](#d-022) | `push --prune` removes images the manifest no longer uses, after the upload | Accepted |
 | [D-023](#d-023) | Album titles may hide places; renamed titles fix download names in place | Accepted |
+| [D-024](#d-024) | Aerial shots of homes and streets are held back, like people | Accepted |
 
 ---
 
@@ -213,3 +214,13 @@ titles (same title and year means one album), which also merges multi-day folder
 without touching the archive. Because download file names come from the title, `push
 --refresh-headers` rewrites `Content-Disposition` on objects already in the bucket by copying them
 onto themselves: no image is re-uploaded. A CDN in front of the bucket may need its cache purged.
+
+### D-024
+**Aerial shots of homes and streets are held back, like recognisable people.**
+Removing GPS does not make a drone photo of a neighbourhood anonymous: rooftops, street layout and
+individual houses identify the place as well as coordinates would. A review of every published
+photo found a set of these and they were rejected and pruned from the bucket. Aerial and elevated
+views that show residential buildings or streets are treated as a privacy risk and need an
+explicit decision before publishing, the same as photos with people as the subject.
+*Alternatives:* blurring or cropping (still reveals the area; adds editing work), publishing with
+reduced resolution (layout remains recognisable).
