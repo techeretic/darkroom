@@ -114,3 +114,12 @@ def test_min_score(con):
     cut = sorted(scores.values())[5]
     ids = [r["id"] for r in curate.select(con, min_score=cut)]
     assert ids and all(scores[i] >= cut for i in ids)
+
+
+def test_repeats_need_content_and_composition(con):
+    rows = con.execute("SELECT * FROM photos WHERE album IN ('a', 'b')").fetchall()
+    groups = {tuple(g.members): g for g in similar.find_repeats(con, CFG, rows)}
+    assert (1, 2) in groups and groups[(1, 2)].keeper == 1  # sharper frame suggested
+    assert not any(3 in m for m in groups)  # same content, different composition: not a repeat
+    assert (9, 10, 11) in groups  # looser than near-dup: all three are within repeat_sim of each other
+    assert all(len({r["album"] for r in rows if r["id"] in m}) == 1 for m in groups)

@@ -10,6 +10,9 @@ lightroom_exclude = ["temporary*"]
 # exclude = ["_gsdata_", ".*", "@eaDir", "#recycle", "*.tmp"]
 
 [albums.overrides]
+# Keys are folder globs, or file globs for strays filed in the wrong folder. First match wins,
+# so put file entries above folder entries.
+# "2025/Trips/DSC0712*.jpg" = "Seattle"
 # "2025/*_Alaska" = "Alaska"
 
 [render]

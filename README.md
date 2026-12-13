@@ -159,7 +159,7 @@ darkroom status                # counts per stage
 ```
 
 Folders become albums: `2025/2025-07-01_Alaska` becomes album **`2025-alaska`**, titled *Alaska*
-(override titles with `[albums.overrides]`). Rescans take seconds, and files that vanish are marked
+(override titles with `[albums.overrides]`, by folder or, for a stray photo, by file). Rescans take seconds, and files that vanish are marked
 missing, never forgotten.
 
 ### 2 · Analyse <sub>(optional, GPU)</sub>
@@ -280,6 +280,18 @@ darkroom preview --no-build --host 192.168.1.50 --port 8790               # serv
 
 In the viewer, <kbd>←</kbd> <kbd>→</kbd> browse, <kbd>K</kbd> keeps (picks), <kbd>X</kbd> skips
 (rejects), <kbd>U</kbd> returns a photo to undecided and <kbd>F</kbd> loads the full-size original.
+
+**Repeats.** Once a set is published, the same scene often turns up more than once: a second sunset at
+the same pier, a later visit to the same viewpoint. `darkroom preview --repeats` groups picked photos
+that match in both content (CLIP similarity ≥ `[cull] repeat_sim`, 0.88) and composition (layout ≥
+`repeat_layout`, 0.60), within one album. The gallery then shows each group side by side with a
+suggested keeper. **Keep only this**, **Keep all**, or toggle each photo. Removing a photo rejects
+it; `push --prune` then takes it off the bucket. Photos that are already published are not rendered
+again: their publish renders are hard-linked into the gallery.
+
+```bash
+darkroom preview --repeats && darkroom preview --no-build --host 192.168.1.50   # review repeats on the LAN
+```
 
 > [!WARNING]
 > The preview server has no login. Keep it on `localhost` or a private network address; never expose it

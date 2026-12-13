@@ -74,6 +74,8 @@ DEFAULTS: dict = {
         "dup_sim": 0.96,  # near-duplicates in the same album, however far apart in time
         "layout_min": 0.75,  # ...and at least this alike in 32x32 greyscale layout (same composition)
         "keeper_sharp": 0.85,  # keeper candidates: subject at least this sharp vs the group's sharpest
+        "repeat_sim": 0.88,  # repeats (preview --repeats): same scene shot again, minutes or days apart...
+        "repeat_layout": 0.60,  # ...and a similar composition; looser than burst / near-dup, for human review
     },
     "analyze": {
         "device": "cuda",

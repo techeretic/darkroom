@@ -31,6 +31,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-022](#d-022) | `push --prune` removes images the manifest no longer uses, after the upload | Accepted |
 | [D-023](#d-023) | Album titles may hide places; renamed titles fix download names in place | Accepted |
 | [D-024](#d-024) | Aerial shots of homes and streets are held back, like people | Accepted |
+| [D-025](#d-025) | Repeats are found by content *and* composition, and a person picks the keeper | Accepted |
 
 ---
 
@@ -224,3 +225,15 @@ views that show residential buildings or streets are treated as a privacy risk a
 explicit decision before publishing, the same as photos with people as the subject.
 *Alternatives:* blurring or cropping (still reveals the area; adds editing work), publishing with
 reduced resolution (layout remains recognisable).
+
+### D-025
+**Repeats are found by content *and* composition, and a person picks the keeper.**
+Burst and near-duplicate grouping (D-017) runs before picking and is strict on purpose. After
+several review rounds, the published set still held the same scene shot twice, minutes or days
+apart. Sampling pairs showed that CLIP similarity alone, even at 0.92–0.94, mostly matches
+*different* photos of the same place, while adding the 32×32 layout correlation separates real
+repeats. Rule: same album, CLIP ≥ 0.88 and layout ≥ 0.60 between every two members (complete
+linkage). The rule only proposes groups; the owner keeps one or more per group in the preview
+gallery and nothing is rejected automatically.
+*Alternatives:* CLIP alone at a higher threshold (misses recompositions, pairs different shots),
+auto-rejecting all but the suggested keeper (too often both frames are worth keeping).

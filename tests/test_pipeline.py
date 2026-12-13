@@ -84,6 +84,9 @@ def test_scan_and_albums(env):
     assert scan.album_for("2024/2024-Diwali/x.jpg", None, {})[2:] == ("2024-diwali", "Diwali")
     assert scan.album_for("2026/Nov_8th_Diwali_2026/x.jpg", None, {})[2:] == ("2026-diwali", "Diwali")
     assert scan.album_for("2025/JUL_01_Alaska/x.jpg", None, {"2025/*Alaska": "Alaska by sea"})[3] == "Alaska by sea"
+    stray = {"2025/JUL_01_Alaska/DSC9*.jpg": "Seattle", "2025/*Alaska": "Alaska by sea"}  # first match wins
+    assert scan.album_for("2025/JUL_01_Alaska/DSC901.jpg", None, stray)[2:] == ("2025-seattle", "Seattle")
+    assert scan.album_for("2025/JUL_01_Alaska/A93.jpg", None, stray)[3] == "Alaska by sea"
     again = scan.scan(con, cfg)
     assert again["unchanged"] == 3 and again["new"] == 0
 

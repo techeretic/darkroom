@@ -115,8 +115,8 @@ def album_for(rel: str, taken: str | None, overrides: dict[str, str]) -> tuple[s
     folder = "/".join(parts)
     year = next((p for p in parts if re.fullmatch(r"(19|20)\d\d", p)), None) or (taken[:4] if taken else None)
     title = None
-    for pattern, override in overrides.items():
-        if fnmatch(folder, pattern):
+    for pattern, override in overrides.items():  # a pattern may name a folder or a single file
+        if fnmatch(folder, pattern) or fnmatch(rel, pattern):
             title = override
             break
     if title is None:

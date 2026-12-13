@@ -269,5 +269,54 @@ def find_groups(con, cfg, album: str | None = None, on_layout=None) -> list[Grou
     return groups
 
 
+def find_repeats(con, cfg, rows) -> list[Group]:
+    """Repeats among `rows` (usually the published photos): the same scene shot again, perhaps on
+    another day. Looser than burst / near-dup and meant for a person to review, never to reject on
+    its own: same album, CLIP similarity >= `repeat_sim` and layout >= `repeat_layout` between every
+    two members (complete linkage). The suggested keeper is the usual one: sharp enough, then the
+    best aesthetic score."""
+    c = cfg["cull"]
+    ids, X = embeddings(con, [r["id"] for r in rows])
+    row_of = {i: k for k, i in enumerate(ids)}
+    aes = dict(zip(ids, score_matrix(X).tolist())) if ids else {}
+    an = {r["photo_id"]: r for r in con.execute("SELECT photo_id, sharpness, detections FROM analysis")}
+    lay = layouts(con, [r for r in rows if r["id"] in row_of])
+    by_album = defaultdict(list)
+    for r in rows:
+        if r["id"] in row_of and r["id"] in lay:
+            by_album[r["album"]].append(r)
+    groups: list[Group] = []
+    for alb, rs in by_album.items():
+        n = len(rs)
+        if n < 2:
+            continue
+        V = X[[row_of[r["id"]] for r in rs]]
+        S = V @ V.T
+        L = np.stack([lay[r["id"]] for r in rs])
+        ok = (S >= c["repeat_sim"]) & ((L @ L.T) >= c["repeat_layout"])
+        np.fill_diagonal(ok, False)
+        members = {k: [k] for k in range(n)}
+        where = list(range(n))
+        ii, jj = np.nonzero(np.triu(ok, k=1))
+        for i, j in sorted(zip(ii.tolist(), jj.tolist()), key=lambda e: -S[e[0], e[1]]):
+            a, b = where[i], where[j]
+            if a == b or not ok[np.ix_(members[a], members[b])].all():
+                continue
+            members[a] += members.pop(b)
+            for k in members[a]:
+                where[k] = a
+        for mem in members.values():
+            if len(mem) < 2:
+                continue
+            mids = [rs[k]["id"] for k in sorted(mem, key=lambda k: (rs[k]["taken"] or "", rs[k]["id"]))]
+            sharp = {i: subject_sharpness(an[i]) if i in an else 0.0 for i in mids}
+            best = max(sharp.values()) or 1.0
+            cand = [i for i in mids if sharp[i] >= c["keeper_sharp"] * best] or mids
+            keeper = max(cand, key=lambda i: aes.get(i, 0.0))
+            groups.append(Group(id=f"r{mids[0]}", album=alb, members=mids, keeper=keeper, reasons={"repeat"}))
+    groups.sort(key=lambda g: (g.album, g.members[0]))
+    return groups
+
+
 def membership(groups: list[Group]) -> dict[int, Group]:
     return {m: g for g in groups for m in g.members}

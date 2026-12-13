@@ -4,6 +4,7 @@ and mark keep / skip from the viewer. Nothing here uploads anything or touches t
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import threading
@@ -49,8 +50,27 @@ def _entry(row: sqlite3.Row, a: sqlite3.Row | None, b: dict, score: float | None
     }
 
 
-def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs: int = 3, on_done=None) -> dict:
-    """Render `rows` into `out` with the publish pipeline and write the gallery. Returns counts and errors."""
+def _reuse_publish_render(cfg, r, out: Path) -> None:
+    """Hard-link a photo's existing publish render into the gallery, so already published photos
+    are not rendered twice. build_photo then finds it by its hash."""
+    if not r["build"] or not r["public_id"]:
+        return
+    h = json.loads(r["build"]).get("hash")
+    src, dst = cfg.out_dir / "p" / r["public_id"] / str(h), out / "p" / str(r["id"]) / str(h)
+    if h and (src / "build.json").is_file() and not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copytree(src, dst, copy_function=os.link)
+        except OSError:  # another filesystem: copy instead
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(src, dst)
+
+
+def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs: int = 3, on_done=None,
+          groups=None) -> dict:
+    """Render `rows` into `out` with the publish pipeline and write the gallery. Returns counts and errors.
+
+    With `groups` (similar.Group list), the gallery opens on a side-by-side review of each group."""
     out.mkdir(parents=True, exist_ok=True)
     scores = aesthetic.scores(con)
     found = curate.analysis_by_photo(con)
@@ -61,6 +81,7 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
                 shutil.rmtree(d, ignore_errors=True)
 
     def work(r):
+        _reuse_publish_render(cfg, r, out)
         focus = (r["focus_x"], r["focus_y"]) if r["focus_x"] is not None else None
         try:
             return r, render.build_photo(Path(r["root"]) / r["path"], out, str(r["id"]), cfg, focus), None
@@ -78,7 +99,13 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
             if on_done:
                 on_done()
     entries.sort(key=lambda p: (-(p["score"] or 0), p["id"]))
-    (out / _DATA).write_text(json.dumps({"photos": entries}, separators=(",", ":")))
+    data = {"photos": entries}
+    if groups:
+        have = {e["id"] for e in entries}
+        data["groups"] = [{"id": g.id, "album": g.album, "members": [m for m in g.members if m in have],
+                           "suggest": g.keeper} for g in groups]
+        data["groups"] = [g for g in data["groups"] if len(g["members"]) > 1]
+    (out / _DATA).write_text(json.dumps(data, separators=(",", ":")))
     shutil.copyfile(resources.files("darkroom").joinpath("data/preview.html"), out / "index.html")
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     return {"photos": len(entries), "errors": errors, "bytes": size}

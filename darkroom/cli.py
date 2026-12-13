@@ -310,6 +310,7 @@ def preview(
     jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
     serve: Annotated[bool, typer.Option("--serve", help="Serve the gallery after building, with keep / skip")] = False,
     no_build: Annotated[bool, typer.Option("--no-build", help="Serve the existing gallery without rebuilding")] = False,
+    repeats: Annotated[bool, typer.Option("--repeats", help="Review repeats among picked photos: similar shots of one scene, side by side")] = False,
     host: Annotated[str, typer.Option(help="Address to listen on; keep it private (localhost or a LAN address)")] = "127.0.0.1",
     port: Annotated[int, typer.Option()] = 8790,
 ):
@@ -320,9 +321,21 @@ def preview(
     from . import preview as pv
 
     folder = (out or pv.preview_dir(state.cfg)).expanduser()
+    if repeats and no_build:
+        fail("--repeats builds a gallery; leave out --no-build")
     if not no_build:
-        rows = _selection(patterns, album, category=category, people=people, species=species, scene=scene,
-                          status=status, best_of_group=best_of_group, min_score=min_score)
+        groups = None
+        if repeats:
+            from . import similar
+
+            picked = state.con.execute("SELECT * FROM photos WHERE status = 'picked' AND missing = 0").fetchall()
+            groups = similar.find_repeats(state.con, state.cfg, picked)
+            want = {m for g in groups for m in g.members}
+            rows = [r for r in picked if r["id"] in want]
+            console.print(f"{len(groups)} group(s) of repeats, {len(rows)} photos")
+        else:
+            rows = _selection(patterns, album, category=category, people=people, species=species, scene=scene,
+                              status=status, best_of_group=best_of_group, min_score=min_score)
         if not allow_people and rows:
             held, ok, unknown = curate.people_subjects(state.con, rows)
             if held:
@@ -335,7 +348,7 @@ def preview(
         with _progress() as prog:
             task = prog.add_task("rendering preview", total=len(rows))
             stats = pv.build(state.con, state.cfg, rows, folder, jobs=jobs or state.cfg["render"]["jobs"],
-                             on_done=lambda: prog.advance(task))
+                             on_done=lambda: prog.advance(task), groups=groups)
         console.print(f"{stats['photos']} photos, {human_bytes(stats['bytes'])} in {folder}")
         for path, e in stats["errors"]:
             err.print(f"[red]failed[/red] {path}: {e}")
