@@ -108,6 +108,35 @@ def _put(s3, bucket: str, o: Obj) -> None:
         s3.upload_file(str(o.path), bucket, o.key, ExtraArgs=o.headers)
 
 
+def refresh_headers(s3, bucket: str, objs: list[Obj], remote: dict[str, int], jobs: int = 8, on_done=None) -> int:
+    """Fix download file names on objects already in the bucket.
+
+    `Content-Disposition` names a download after the photo's title, which can change (an album renamed)
+    while the bytes, and so the content-hashed key, stay the same. Objects whose header differs are
+    copied onto themselves with the new headers: no image data is uploaded. Returns how many changed.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    targets = [o for o in objs if o.path is not None and o.key in remote
+               and o.headers.get("ContentDisposition", "inline") != "inline"]
+
+    def one(o: Obj) -> int:
+        head = s3.head_object(Bucket=bucket, Key=o.key)
+        if head.get("ContentDisposition") == o.headers["ContentDisposition"]:
+            return 0
+        s3.copy_object(Bucket=bucket, Key=o.key, CopySource={"Bucket": bucket, "Key": o.key},
+                       MetadataDirective="REPLACE", **o.headers)
+        return 1
+
+    changed = 0
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for n in pool.map(one, targets):
+            changed += n
+            if on_done:
+                on_done(n)
+    return changed
+
+
 def upload(s3, bucket: str, objs: list[Obj], on_done=None, jobs: int = 8) -> int:
     """Send image files `jobs` at a time, then the manifest last, only once every image is up.
 

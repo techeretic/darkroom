@@ -374,6 +374,8 @@ def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", he
 def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload (default is a dry run)")] = False,
          prune: Annotated[bool, typer.Option("--prune", help="Afterwards, delete remote images the manifest no "
                                                            "longer uses (old renders, unpicked photos)")] = False,
+         refresh_headers: Annotated[bool, typer.Option("--refresh-headers", help="Also fix download file names "
+                                                     "on objects already uploaded (after a title change)")] = False,
          jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Files to upload at once "
                                                                          "(default: \\[r2] upload_jobs)")] = None):
     """Upload missing rendered files and the manifest to R2. Dry run unless --yes.
@@ -411,6 +413,8 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
             console.print(f"  {o.key}  [dim]{o.headers.get('ContentDisposition', '')}[/dim]")
         for k in old[:8]:
             console.print(f"  [red]delete[/red] {k}")
+        if refresh_headers:
+            console.print("--refresh-headers: download names are checked against the bucket during the real run")
         console.print("dry run: pass --yes to upload" + (" and delete" if old else ""))
         return
     with _progress() as prog:
@@ -426,6 +430,14 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
                           (p["base"].rsplit("/", 1)[-1], stamp, p["id"]))
     state.con.commit()
     console.print(f"uploaded {len(todo)} objects ({human_bytes(size)})")
+    if refresh_headers:
+        downloads = sum(1 for o in objs if o.path is not None and o.key in remote
+                        and o.headers.get("ContentDisposition", "inline") != "inline")
+        with _progress() as prog:
+            task = prog.add_task("checking download names", total=downloads)
+            n = push_mod.refresh_headers(s3, bucket, objs, remote, jobs=jobs or state.cfg["r2"]["upload_jobs"],
+                                         on_done=lambda k: prog.advance(task))
+        console.print(f"download names fixed on {n} of {downloads} object(s)")
     if old:
         with _progress() as prog:
             task = prog.add_task("deleting old objects", total=len(old))

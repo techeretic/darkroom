@@ -336,6 +336,7 @@ darkroom manifest       # photos.json + albums.json into [site] manifest_dir
 darkroom push           # dry run: list what would upload
 darkroom push --yes     # upload missing objects, then the manifest
 darkroom push --yes --prune   # …then delete images the manifest no longer uses
+darkroom push --yes --refresh-headers   # fix download file names after renaming albums or titles
 ```
 
 `push` only sends objects the bucket doesn't have yet. Re-rendering (a new licence, credit, focal

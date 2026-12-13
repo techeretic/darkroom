@@ -241,3 +241,33 @@ def test_upload_sends_manifest_last_and_not_after_a_failure(tmp_path):
         push.upload(s3, "b", objs, jobs=6)
     assert "manifest/photos.json" not in s3.order
 
+
+def test_refresh_headers_only_touches_changed_downloads(tmp_path):
+    f = tmp_path / "x.jpg"
+    f.write_bytes(b"x")
+    att = lambda name: {"ContentType": "image/jpeg", "ContentDisposition": f'attachment; filename="{name}"'}
+    objs = [
+        push.Obj(key="p/a/h/original.jpg", path=f, size=1, headers=att("new-title-original.jpg")),
+        push.Obj(key="p/a/h/wall-3840x2160.jpg", path=f, size=1, headers=att("new-title-3840x2160.jpg")),
+        push.Obj(key="p/a/h/w480.avif", path=f, size=1, headers={"ContentDisposition": "inline"}),
+        push.Obj(key="p/b/h/original.jpg", path=f, size=1, headers=att("b-original.jpg")),  # not uploaded yet
+    ]
+    remote = {"p/a/h/original.jpg": 1, "p/a/h/wall-3840x2160.jpg": 1, "p/a/h/w480.avif": 1}
+
+    class FakeS3:
+        def __init__(self):
+            self.copied = []
+            self.meta = {"p/a/h/original.jpg": 'attachment; filename="old-title-original.jpg"',
+                         "p/a/h/wall-3840x2160.jpg": 'attachment; filename="new-title-3840x2160.jpg"'}
+
+        def head_object(self, Bucket, Key):
+            return {"ContentDisposition": self.meta[Key]}
+
+        def copy_object(self, Bucket, Key, CopySource, MetadataDirective, **headers):
+            assert CopySource == {"Bucket": Bucket, "Key": Key} and MetadataDirective == "REPLACE"
+            self.copied.append((Key, headers["ContentDisposition"]))
+
+    s3 = FakeS3()
+    assert push.refresh_headers(s3, "b", objs, remote, jobs=4) == 1
+    assert s3.copied == [("p/a/h/original.jpg", 'attachment; filename="new-title-original.jpg"')]
+
