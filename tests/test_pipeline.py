@@ -182,6 +182,23 @@ def test_build_manifest_push(env):
     assert by_key[f"{p['base']}/w480.avif"].headers["ContentType"] == "image/avif"
     remote = {o.key: o.size for o in objs}
     assert [o.key for o in push.missing(objs, remote)] == ["manifest/photos.json", "manifest/albums.json"]
+    # an old render, an unpicked photo and the manifest: only the first two are stale
+    remote_old = {**remote, "p/abc123/0000000000/w480.avif": 10, f"{p['base'][:-10]}ffffffffff/original.jpg": 20,
+                  "manifest/photos.json": 1}
+    assert push.stale(objs, remote_old) == sorted(["p/abc123/0000000000/w480.avif",
+                                                   f"{p['base'][:-10]}ffffffffff/original.jpg"])
+
+    class FakeS3:
+        def __init__(self):
+            self.calls = []
+
+        def delete_objects(self, Bucket, Delete):
+            self.calls.append([o["Key"] for o in Delete["Objects"]])
+            return {}
+
+    s3 = FakeS3()
+    assert push.delete(s3, "b", [f"p/x/{i}" for i in range(2500)]) == 2500
+    assert [len(c) for c in s3.calls] == [1000, 1000, 500]
 
 
 def test_unknown_config_key(tmp_path):

@@ -28,6 +28,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-019](#d-019) | Site on a dedicated domain's apex, images on its `img.` subdomain | Accepted |
 | [D-020](#d-020) | Review in a private preview gallery served by the standard library | Accepted |
 | [D-021](#d-021) | The photo licence is each site's choice; CC BY 4.0 stays only the default | Accepted |
+| [D-022](#d-022) | `push --prune` removes images the manifest no longer uses, after the upload | Accepted |
 
 ---
 
@@ -191,3 +192,14 @@ original and into the manifest, so they must be settled before the first upload:
 published keep whatever they were built with. The first deployment chose CC BY-NC 4.0 (free
 non-commercial use with credit), which supersedes the proposal in D-003 for that site only.
 Blank captions and titles are dropped from the manifest instead of being published as whitespace.
+
+### D-022
+**`push --prune` deletes remote images the new manifest no longer uses, and only after the upload.**
+Output folders are content-hashed and the licence and credit are part of the hash, so changing them
+re-renders every photo into new folders; unpicking or rejecting a photo drops it from the manifest.
+Without pruning, the old files would stay public and keep costing storage. Pruning runs after the
+new files and the new manifest are uploaded, so the published manifest never points at a missing
+object, and the dry run lists what would be deleted. The first deployment used it when it moved
+from CC BY-NC 4.0 to CC BY 4.0, which superseded the licence named in D-021.
+*Alternatives:* a bucket lifecycle rule (can't tell used from unused objects), deleting before
+uploading (a window where the manifest points at nothing).

@@ -371,8 +371,14 @@ def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", he
 
 
 @app.command()
-def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload (default is a dry run)")] = False):
-    """Upload missing rendered files and the manifest to R2. Dry run unless --yes."""
+def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload (default is a dry run)")] = False,
+         prune: Annotated[bool, typer.Option("--prune", help="Afterwards, delete remote images the manifest no "
+                                                           "longer uses (old renders, unpicked photos)")] = False):
+    """Upload missing rendered files and the manifest to R2. Dry run unless --yes.
+
+    With --prune, objects under the image prefix that the new manifest doesn't reference are deleted after
+    the upload, so the published manifest never points at a missing file.
+    """
     photos, albums_ = manifest.build(state.con, state.cfg)
     errors = manifest.validate(photos, albums_)
     if errors:
@@ -392,12 +398,18 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
         s3, remote = None, {}
     todo = push_mod.missing(objs, remote)
     size = sum(o.size for o in todo)
+    old = push_mod.stale(objs, remote) if prune else []
     console.print(f"{len(photos)} photos → {len(objs)} objects; {len(todo)} to upload ({human_bytes(size)}) "
                   f"to r2://{bucket} ({state.cfg['r2']['cdn']})")
+    if prune:
+        console.print(f"{len(old)} remote object(s) no longer used will be deleted "
+                      f"({human_bytes(sum(remote[k] for k in old))})")
     if not yes:
         for o in todo[:8]:
             console.print(f"  {o.key}  [dim]{o.headers.get('ContentDisposition', '')}[/dim]")
-        console.print("dry run: pass --yes to upload")
+        for k in old[:8]:
+            console.print(f"  [red]delete[/red] {k}")
+        console.print("dry run: pass --yes to upload" + (" and delete" if old else ""))
         return
     with _progress() as prog:
         task = prog.add_task("uploading", total=len(todo))
@@ -408,6 +420,14 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
                           (p["base"].rsplit("/", 1)[-1], stamp, p["id"]))
     state.con.commit()
     console.print(f"uploaded {len(todo)} objects ({human_bytes(size)})")
+    if old:
+        with _progress() as prog:
+            task = prog.add_task("deleting old objects", total=len(old))
+            try:
+                n = push_mod.delete(s3, bucket, old, on_done=lambda k: prog.advance(task, k))
+            except push_mod.PushError as e:
+                fail(str(e))
+        console.print(f"deleted {n} old object(s)")
 
 
 @app.command()

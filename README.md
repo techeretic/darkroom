@@ -62,9 +62,9 @@ Eleventy…) can turn into pages.
 </table>
 
 > [!NOTE]
-> **Status: alpha (0.1).** Working: scan, Lightroom import, analysis, face check, staging, pick,
-> build, manifest and verify. `push` is implemented and dry-run tested. Coming next: burst and
-> near-duplicate grouping, an aesthetic score and a local review UI.
+> **Status: alpha (0.1).** Working end to end on a real archive: scan, Lightroom import, analysis,
+> face check, staging, burst grouping, aesthetic score, preview gallery, pick, build, manifest and
+> push to R2. Coming next: editing titles, captions and focal points in the preview.
 
 ## 🧭 How it works
 
@@ -335,9 +335,12 @@ button. Budget about **26 MB per photo** for a 45 MP camera, three quarters of i
 darkroom manifest       # photos.json + albums.json into [site] manifest_dir
 darkroom push           # dry run: list what would upload
 darkroom push --yes     # upload missing objects, then the manifest
+darkroom push --yes --prune   # …then delete images the manifest no longer uses
 ```
 
-`push` only sends objects the bucket doesn't have yet. Credentials come from the environment:
+`push` only sends objects the bucket doesn't have yet. Re-rendering (a new licence, credit, focal
+point or quality setting) writes new content-hashed folders, and unpicking or rejecting a photo
+drops it from the manifest; `--prune` removes what is left behind, after the new manifest is up. Credentials come from the environment:
 
 ```bash
 export R2_ACCESS_KEY_ID=…        # an R2 token scoped to the one bucket

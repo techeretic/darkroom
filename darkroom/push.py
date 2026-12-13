@@ -80,6 +80,27 @@ def missing(objs: list[Obj], remote: dict[str, int]) -> list[Obj]:
     return [o for o in objs if o.key.startswith("manifest/") or remote.get(o.key) != o.size]
 
 
+def stale(objs: list[Obj], remote: dict[str, int]) -> list[str]:
+    """Remote image keys the current plan no longer uses (re-rendered, unpicked or rejected photos)."""
+    wanted = {o.key for o in objs}
+    return sorted(k for k in remote if k not in wanted and not k.startswith("manifest/"))
+
+
+def delete(s3, bucket: str, keys: list[str], on_done=None) -> int:
+    """Delete keys in batches of 1,000 (the S3 limit). Returns how many were deleted."""
+    gone = 0
+    for i in range(0, len(keys), 1000):
+        batch = keys[i:i + 1000]
+        res = s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True})
+        if res.get("Errors"):
+            e = res["Errors"][0]
+            raise PushError(f"delete failed for {len(res['Errors'])} object(s), e.g. {e.get('Key')}: {e.get('Message')}")
+        gone += len(batch)
+        if on_done:
+            on_done(len(batch))
+    return gone
+
+
 def upload(s3, bucket: str, objs: list[Obj], on_done=None) -> int:
     sent = 0
     for o in objs:
