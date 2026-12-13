@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS embeddings (
   dim      INTEGER NOT NULL,
   vec      BLOB NOT NULL
 );
+-- Tiny greyscale layout (32x32, mean-removed, unit norm, float16) for duplicate checks (darkroom groups).
+CREATE TABLE IF NOT EXISTS layouts (
+  photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  src_size  INTEGER NOT NULL,
+  src_mtime REAL NOT NULL,
+  vec       BLOB NOT NULL
+);
 """
 
 

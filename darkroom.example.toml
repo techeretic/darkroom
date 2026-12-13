@@ -37,6 +37,14 @@ cdn = "https://img.example.com"
 [site]
 manifest_dir = "~/photos-site/src/data"   # where the site repo reads photos.json / albums.json
 
+[cull]
+# Burst / near-duplicate grouping (darkroom groups, --best-of-group). Defaults shown.
+# burst_gap_s = 30         # consecutive frames at most this far apart can be one burst
+# burst_sim = 0.92         # CLIP similarity between every two frames of a burst
+# dup_sim = 0.96           # near-duplicates in one album, whenever taken
+# layout_min = 0.75        # ...and this alike as 32x32 greyscale (same composition)
+# keeper_sharp = 0.85      # keeper candidates: subject at least this sharp vs the sharpest
+
 [analyze]
 # Optional; needs `uv sync --extra analyze` and an NVIDIA GPU (or device = "cpu", slow).
 # device = "cuda"

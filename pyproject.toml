@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Index, cull, render and publish photos from a NAS to Cloudflare R2, with a JSON manifest for a static site."
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Prathamesh Shetye" }]
 keywords = ["photography", "gallery", "cloudflare-r2", "static-site", "exif", "privacy", "libvips"]
 classifiers = [
@@ -19,6 +19,7 @@ dependencies = [
     "rich>=13",
     "pyvips>=2.2",
     "boto3>=1.35",
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]

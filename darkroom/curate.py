@@ -78,6 +78,10 @@ def select(
     people: str | None = None,
     species: str | None = None,
     scene: str | None = None,
+    best_of_group: bool = False,
+    min_score: float | None = None,
+    cfg=None,
+    on_layout=None,
     require_filter: bool = True,
 ) -> list[sqlite3.Row]:
     """Rows matching every given filter. Patterns are globs on the root-relative path or public ids.
@@ -87,9 +91,15 @@ def select(
       people    none | any | background | subject | hidden (none, or background with no visible face)
       species   substring of a species or its group ("eagle", "bird", "insect")
       scene     substring of a scene tag ("sunset", "night sky")
+    Culling filters (need `darkroom analyze`; no GPU):
+      best_of_group  drop the non-keepers of each burst / near-duplicate group (needs cfg)
+      min_score      aesthetic score at least this (about 1-10; most photos are 4.5-6.5)
     """
     content = category or people or species or scene
-    if require_filter and not (patterns or album or lr_pick or lr_rating or lr_collection or lr_keyword or content):
+    if best_of_group and cfg is None:
+        raise SelectError("best_of_group needs the config")
+    if require_filter and not (patterns or album or lr_pick or lr_rating or lr_collection or lr_keyword or content
+                               or best_of_group or min_score is not None):
         raise SelectError("give at least one of: PATTERN, --album, --lr-*, --category, --people, --species, --scene")
     if category and category not in CATEGORIES:
         raise SelectError(f"--category must be one of {', '.join(CATEGORIES)}")
@@ -116,6 +126,16 @@ def select(
         if content and not _content_match(found.get(r["id"]), category, people, species, scene):
             continue
         out.append(r)
+    if min_score is not None:
+        from .aesthetic import scores
+
+        sc = scores(con)
+        out = [r for r in out if sc.get(r["id"], float("-inf")) >= min_score]
+    if best_of_group and out:
+        from .similar import find_groups, membership
+
+        groups = membership(find_groups(con, cfg, album=album, on_layout=on_layout))
+        out = [r for r in out if r["id"] not in groups or groups[r["id"]].keeper == r["id"]]
     return out
 
 

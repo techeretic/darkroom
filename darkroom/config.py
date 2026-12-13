@@ -67,6 +67,13 @@ DEFAULTS: dict = {
     "site": {
         "manifest_dir": "./manifest",
     },
+    "cull": {
+        "burst_gap_s": 30,  # consecutive frames at most this far apart can be one burst
+        "burst_sim": 0.92,  # CLIP cosine similarity between every two frames of a burst
+        "dup_sim": 0.96,  # near-duplicates in the same album, however far apart in time
+        "layout_min": 0.75,  # ...and at least this alike in 32x32 greyscale layout (same composition)
+        "keeper_sharp": 0.85,  # keeper candidates: subject at least this sharp vs the group's sharpest
+    },
     "analyze": {
         "device": "cuda",
         "max_vram_gb": 4.0,  # hard cap; the GPU is shared with other services

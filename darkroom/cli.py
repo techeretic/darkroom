@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from fnmatch import fnmatch
 from collections import Counter
 from pathlib import Path
 from typing import Annotated, Optional
@@ -116,6 +117,8 @@ PeopleOpt = Annotated[Optional[str], typer.Option("--people", help="none | any |
 SpeciesOpt = Annotated[Optional[str], typer.Option("--species", help="Species or group, e.g. eagle, bird, insect")]
 SceneOpt = Annotated[Optional[str], typer.Option("--scene", help="Scene tag, e.g. sunset, night sky")]
 DryOpt = Annotated[bool, typer.Option("--dry-run", "-n")]
+BestOpt = Annotated[bool, typer.Option("--best-of-group", help="Only the suggested keeper of each burst / near-duplicate group")]
+MinScoreOpt = Annotated[Optional[float], typer.Option("--min-score", help="Aesthetic score at least this (most photos are 4.5-6.5)")]
 
 
 @app.command("ls")
@@ -124,13 +127,23 @@ def list_photos(
     album: Annotated[Optional[str], typer.Option("--album", "-a")] = None,
     status: Annotated[Optional[str], typer.Option("--status", "-s", help="new | picked | rejected")] = None,
     category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None, scene: SceneOpt = None,
+    best_of_group: BestOpt = False, min_score: MinScoreOpt = None,
+    sort: Annotated[str, typer.Option("--sort", help="taken | score (best first) | score-asc")] = "taken",
     limit: Annotated[int, typer.Option("--limit", "-n")] = 50,
+    sheet: Annotated[Optional[Path], typer.Option("--sheet", help="Also write a contact sheet JPEG of the listed photos")] = None,
 ):
-    """List photos, with what analysis found in them."""
+    """List photos, with what analysis found in them and their aesthetic score."""
+    from . import aesthetic
+
+    if sort not in ("taken", "score", "score-asc"):
+        fail("--sort must be taken, score or score-asc")
     rows = _selection(patterns, album, category=category, people=people, species=species, scene=scene,
-                      status=status, require_filter=False)
+                      status=status, best_of_group=best_of_group, min_score=min_score, require_filter=False)
+    scores = aesthetic.scores(state.con)
+    if sort.startswith("score"):
+        rows = sorted(rows, key=lambda r: scores.get(r["id"], 0.0), reverse=sort == "score")
     found = curate.analysis_by_photo(state.con)
-    t = Table("id", "status", "path", "taken", "LR", "content", "species / scene")
+    t = Table("id", "status", "path", "taken", "LR", "score", "content", "species / scene")
     for r in rows[:limit]:
         lr = ("P" if r["lr_pick"] == 1 else "") + ("★" * (r["lr_rating"] or 0))
         a = found.get(r["id"])
@@ -141,19 +154,36 @@ def list_photos(
             sc = json.loads(a["scenes"] or "[]")
             detail = ", ".join(f"{s['name']}×{s['count']}" if s["count"] > 1 else s["name"] for s in sp[:3]) \
                 or (sc[0]["name"] if sc else "")
-        t.add_row(r["public_id"] or "", r["status"], r["path"], (r["taken"] or "")[:10], lr, content, detail)
+        score = f"{scores[r['id']]:.2f}" if r["id"] in scores else ""
+        t.add_row(r["public_id"] or "", r["status"], r["path"], (r["taken"] or "")[:10], lr, score, content, detail)
     console.print(t)
     if len(rows) > limit:
         console.print(f"… {len(rows) - limit} more (use --limit)")
+    if sheet and rows:
+        from .sheet import contact_sheet
+
+        items = [(Path(r["root"]) / r["path"], f"{Path(r['path']).name}\nscore {scores.get(r['id'], 0):.2f}")
+                 for r in rows[:limit]]
+        console.print(f"wrote {contact_sheet(items, sheet)}")
 
 
 def _selection(patterns, album, lr_pick=False, lr_rating=None, lr_collection=None, lr_keyword=None,
-               category=None, people=None, species=None, scene=None, status=None, require_filter=True):
+               category=None, people=None, species=None, scene=None, status=None, best_of_group=False,
+               min_score=None, require_filter=True):
     try:
+        if best_of_group:
+            with _progress() as p:
+                task = p.add_task("reading layouts (first run only)", total=None)
+                return curate.select(state.con, tuple(patterns or ()), album=album, status=status, lr_pick=lr_pick,
+                                     lr_rating=lr_rating, lr_collection=lr_collection, lr_keyword=lr_keyword,
+                                     category=category, people=people, species=species, scene=scene,
+                                     best_of_group=True, min_score=min_score, cfg=state.cfg,
+                                     on_layout=lambda k, n: p.update(task, completed=k, total=n),
+                                     require_filter=require_filter)
         return curate.select(state.con, tuple(patterns or ()), album=album, status=status, lr_pick=lr_pick,
                              lr_rating=lr_rating, lr_collection=lr_collection, lr_keyword=lr_keyword,
                              category=category, people=people, species=species, scene=scene,
-                             require_filter=require_filter)
+                             min_score=min_score, require_filter=require_filter)
     except curate.SelectError as e:
         fail(str(e))
 
@@ -166,7 +196,7 @@ def _apply(status: str, verb: str, rows, dry_run: bool):
     if dry_run:
         for r in rows[:20]:
             console.print(f"  {r['path']}")
-        console.print(f"would {verb} {len(rows)} photo(s)")
+        console.print(f"would mark {len(rows)} photo(s) as {status}")
         return
     n = curate.set_status(state.con, rows, status)
     console.print(f"{verb}: {n} changed ({len(rows)} matched)")
@@ -176,13 +206,15 @@ def _apply(status: str, verb: str, rows, dry_run: bool):
 def pick(patterns: PatternsArg = None, album: AlbumOpt = None, lr_pick: LrPickOpt = False,
          lr_rating: LrRatingOpt = None, lr_collection: LrCollOpt = None, lr_keyword: LrKwOpt = None,
          category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None, scene: SceneOpt = None,
+         best_of_group: BestOpt = False, min_score: MinScoreOpt = None,
          allow_people: Annotated[bool, typer.Option("--allow-people", help="Also pick photos whose subject is a person")] = False,
          dry_run: DryOpt = False):
     """Mark photos for publishing (gives each a permanent public id).
 
     Photos where a person is the in-focus subject are held back unless --allow-people is given.
     """
-    rows = _selection(patterns, album, lr_pick, lr_rating, lr_collection, lr_keyword, category, people, species, scene)
+    rows = _selection(patterns, album, lr_pick, lr_rating, lr_collection, lr_keyword, category, people, species, scene,
+                      best_of_group=best_of_group, min_score=min_score)
     if not allow_people and rows:
         held, ok, unknown = curate.people_subjects(state.con, rows)
         if held:
@@ -418,10 +450,76 @@ def analyze(
 
 
 @app.command()
+def groups(
+    album: AlbumOpt = None,
+    set_name: Annotated[Optional[str], typer.Option("--set", help="Only groups in this staging set: animals | no-people | background-people")] = None,
+    min_size: Annotated[int, typer.Option("--min-size", help="Only groups with at least this many photos")] = 2,
+    limit: Annotated[int, typer.Option("--limit", "-n", help="Groups to list (0 = summary only)")] = 30,
+    sheets: Annotated[Optional[Path], typer.Option("--sheets", help="Write a contact sheet per listed group into this folder")] = None,
+):
+    """Bursts and near-duplicates, with a suggested keeper for each. Suggests only; nothing changes."""
+    from . import aesthetic, similar, stage
+
+    if set_name and set_name not in stage.SETS:
+        fail(f"--set must be one of {', '.join(stage.SETS)}")
+    con = state.con
+    with _progress() as p:
+        task = p.add_task("reading layouts (first run only)", total=None)
+        gs = similar.find_groups(con, state.cfg, album=album, on_layout=lambda k, n: p.update(task, completed=k, total=n))
+    scores = aesthetic.scores(con)
+    found = curate.analysis_by_photo(con)
+    photos = {r["id"]: r for r in con.execute("SELECT * FROM photos WHERE missing = 0")}
+    set_of = {i: stage.classify(a) if a["people_role"] != "subject" else None for i, a in found.items()}
+    member = similar.membership(gs)
+
+    # how far collapsing the groups gets each staging set
+    t = Table("set", "photos", "in a group", "groups", "after collapsing", "saved")
+    for label in (*stage.SETS, "all"):
+        ids = [i for i, r in photos.items() if (not album or fnmatch(r["album"], album))
+               and (label == "all" or set_of.get(i) == label)]
+        grouped = [i for i in ids if i in member]
+        n_groups = len({member[i].id for i in grouped})
+        after = len(ids) - len(grouped) + n_groups
+        t.add_row(label, str(len(ids)), str(len(grouped)), str(n_groups), str(after),
+                  f"{100 * (len(ids) - after) / len(ids):.0f}%" if ids else "")
+    console.print(t)
+
+    shown = [g for g in gs if len(g.members) >= min_size and (not set_name or set_of.get(g.keeper) == set_name)]
+    shown.sort(key=lambda g: (-len(g.members), g.album))
+    if limit:
+        t = Table("group", "album", "photos", "why", "suggested keeper", "score", "others")
+        for g in shown[:limit]:
+            k = photos[g.keeper]
+            others = [Path(photos[m]["path"]).name for m in g.members if m != g.keeper]
+            t.add_row(g.id, g.album, str(len(g.members)), ", ".join(sorted(g.reasons)), Path(k["path"]).name,
+                      f"{scores.get(g.keeper, 0):.2f}", ", ".join(others[:3]) + (f" +{len(others) - 3}" if len(others) > 3 else ""))
+        console.print(t)
+        if len(shown) > limit:
+            console.print(f"… {len(shown) - limit} more groups (use --limit)")
+    if sheets:
+        from .sheet import contact_sheet
+        from .similar import subject_sharpness
+
+        an = {r["photo_id"]: r for r in con.execute("SELECT photo_id, sharpness, detections FROM analysis")}
+        for g in shown[:limit or None]:
+            items = []
+            for m in g.members:
+                r = photos[m]
+                mark = "KEEP  " if m == g.keeper else ""
+                sharp = subject_sharpness(an[m]) if m in an else 0
+                items.append((Path(r["root"]) / r["path"], f"{mark}{Path(r['path']).name}\n"
+                              f"score {scores.get(m, 0):.2f}  sharp {sharp:.0f}  {r['status']}"))
+            contact_sheet(items, sheets / f"{g.id}.jpg", thumb=300, cols=min(6, len(items)),
+                          title=f"{g.id}  {g.album}  {len(g.members)} photos  ({', '.join(sorted(g.reasons))})")
+        console.print(f"wrote {min(len(shown), limit or len(shown))} contact sheet(s) to {sheets}")
+
+
+@app.command()
 def report(
     album: AlbumOpt = None,
     by_album: Annotated[bool, typer.Option("--albums", help="Add a per-album breakdown")] = False,
     top: Annotated[int, typer.Option(help="Rows in the species and scene tables")] = 25,
+    best: Annotated[int, typer.Option("--best", help="Also list the N highest-scoring photos of each album")] = 0,
     json_out: Annotated[Optional[Path], typer.Option("--json", help="Also write the full report as JSON")] = None,
 ):
     """What is in the archive: people vs no people, animals by species, scene types."""
@@ -488,8 +586,24 @@ def report(
                       ", ".join(x for x, _ in a["species"].most_common(2)),
                       a["scenes"].most_common(1)[0][0] if a["scenes"] else "")
         console.print(t)
+    best_by_album: dict[str, list] = {}
+    if best:
+        from . import aesthetic
+
+        sc = aesthetic.scores(con)
+        for r in con.execute("SELECT id, album, path FROM photos WHERE missing = 0"
+                             + (" AND album GLOB ?" if album else ""), (album,) if album else ()):
+            if r["id"] in sc:
+                best_by_album.setdefault(r["album"], []).append((sc[r["id"]], Path(r["path"]).name))
+        t = Table("album", f"top {best} by aesthetic score")
+        for slug in sorted(best_by_album, reverse=True):
+            top_n = sorted(best_by_album[slug], reverse=True)[:best]
+            best_by_album[slug] = [{"file": f, "score": s_} for s_, f in top_n]
+            t.add_row(slug, ", ".join(f"{f} {s_:.2f}" for s_, f in top_n))
+        console.print(t)
     if json_out:
         json_out.write_text(json.dumps({
+            "best_by_album": best_by_album,
             "analysed": n, "indexed": total, "categories": cats, "people_roles": roles,
             "no_people": no_people, "animals_only": animals_only,
             "species": {k: {**v, "albums": dict(v["albums"])} for k, v in species.items()},

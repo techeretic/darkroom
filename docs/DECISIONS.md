@@ -126,3 +126,32 @@ the cost of a wrong exclusion is one photo and the cost of a wrong inclusion is 
 licence. *Why a fresh history:* the private prototype's history held details of the author's own
 setup; the published repository starts clean rather than carrying rewritten commits.
 
+
+### D-017
+**Group bursts and near-duplicates from stored data, with a layout check and complete linkage.**
+Groups come from the CLIP embeddings `analyze` already stores, so culling needs no GPU. Four ways
+in: *versions* (one camera frame exported several times, by file-name counter plus capture time
+within 60 s), *burst* (same camera, ≤ 30 s, similarity ≥ 0.92), *near-dup* (similarity ≥ 0.96) and
+*copy* (the same export saved in two album folders; the larger album keeps the original).
+*Why the layout check:* CLIP similarity alone put 69 different slot-canyon compositions in one group
+(0.96–0.99 between frames that look nothing alike), and even matched a landscape frame with a
+portrait one. Burst and near-dup pairs now also need the same orientation and a ≥ 0.75 correlation
+of brightness-normalised 32 × 32 greyscale thumbnails: true repeats scored 0.79–1.0, different
+compositions 0.42 or less, and different zoom levels of one skyline 0.72.
+*Why complete linkage:* with single linkage, A≈B and B≈C chained into long groups; now every member
+must match every other.
+*Keeper:* the highest aesthetic score among frames whose subject is ≥ 85 % as sharp as the group's
+sharpest; a frame already picked always wins. Suggestions only: nothing is rejected.
+*Alternatives:* perceptual hashes alone (miss bursts with small moves), re-running a vision model
+(needs the GPU and adds little over CLIP plus layout).
+
+### D-018
+**Aesthetic score from the LAION improved aesthetic predictor**, bundled as one weight vector.
+The predictor (Apache-2.0) is a stack of linear layers on the CLIP ViT-L/14 image embedding with no
+activations between them, so it collapses exactly into `score = w · x + b` (768 weights, checked
+against the layer-by-layer network). It runs on the stored embeddings with numpy in milliseconds,
+needs no torch, and is reproducible from the original file with `scripts/collapse_aesthetic.py`.
+On a 9,000-photo archive, the top 24 were wallpaper-grade landscapes and the bottom 24 were museum
+placards, product shots and soft snapshots. It is a ranking aid within an album, never an auto-pick.
+*Alternatives:* zero-shot CLIP prompts ("a beautiful photo"), which are weaker, or training a head,
+which is unnecessary when a permissively licensed one exists.

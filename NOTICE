@@ -1,0 +1,8 @@
+darkroom
+Copyright 2026 Prathamesh Shetye
+
+This product includes darkroom/data/aesthetic_l14.json, derived from the
+"improved-aesthetic-predictor" weights (sac+logos+ava1-l14-linearMSE.pth) by
+Christoph Schuhmann and LAION, https://github.com/christophschuhmann/improved-aesthetic-predictor,
+licensed under the Apache License 2.0. The five linear layers were composed into one
+affine map (scripts/collapse_aesthetic.py); no other change was made.

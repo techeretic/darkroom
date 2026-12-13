@@ -34,7 +34,8 @@ Eleventy…) can turn into pages.
 |---|---|
 | 🔎 **Index** | Scans `<year>/<event>/` export folders read-only and imports Lightroom Classic picks, ratings, keywords and collections. |
 | 🧠 **Understand** | Finds people (in focus or background), animals by species, scene types and visible faces, all on your own GPU. |
-| ✅ **Shortlist** | Filters such as `--people hidden --species bird --scene sunset`, with a people guard that holds back portraits. |
+| 🎞️ **Cull** | Groups bursts, near-duplicates, re-exports and copies, suggests the best frame of each, and ranks every photo with an aesthetic score. No GPU, seconds. |
+| ✅ **Shortlist** | Filters such as `--people hidden --species bird --best-of-group --min-score 6`, with a people guard that holds back portraits. |
 | 🖼️ **Render** | AVIF + WebP from 480 to 3840 px, 4K/ultrawide/phone wallpapers, share cards and a scrubbed full-size original. |
 | ☁️ **Publish** | Content-addressed uploads to R2 that are cached forever, plus `photos.json` for your site. |
 
@@ -75,6 +76,7 @@ flowchart LR
         CAT["📒 Lightroom catalogs<br/><i>temp copy</i>"]
         DB[("🗃️ SQLite index")]
         AN["🧠 analyze<br/>people · animals · faces"]
+        CU["🎞️ groups · scores<br/>bursts · aesthetics"]
         PK["✅ pick"]
         BU["🖼️ build<br/>sizes · wallpapers · scrub"]
         MF["📄 manifest"]
@@ -87,7 +89,7 @@ flowchart LR
     ARC -- scan --> DB
     CAT -. picks & ratings .-> DB
     DB <--> AN
-    DB --> PK --> BU -- push --> R2
+    DB --> CU --> PK --> BU -- push --> R2
     BU --> MF -- photos.json --> SITE
     DB -.-> ST
     R2 -- images --> SITE
@@ -99,7 +101,7 @@ flowchart LR
     classDef side fill:#e5e7eb,stroke:#6b7280,color:#111827
     class ARC,CAT src
     class DB store
-    class AN,PK,BU,MF step
+    class AN,CU,PK,BU,MF step
     class R2,SITE pub
     class ST side
 ```
@@ -176,22 +178,53 @@ darkroom inspect <id> -o check.jpg   # draw the detections (green = subject, ora
 | 🏷️ **Category** | `people` · `animals` · `people+animals` · `scene` |
 | 🌅 **Scenes** | CLIP zero-shot, top 3 of about 50 tags (sunset, waterfall, night sky…) |
 | 🙂 **Visible faces** | YuNet over the whole frame plus each person cropped from the full-size original; ≥ 32 px counts as recognisable |
-| 🧬 **Embedding** | CLIP vector, kept for duplicate grouping and text search |
+| 🧬 **Embedding** | CLIP vector, kept for duplicate grouping, the aesthetic score and (later) text search |
 
 The GPU is assumed to be **shared**: analysis enforces `max_vram_gb` (default 4) and refuses to
 start if that much isn't free. Results are versioned, so improving the rules only re-runs what
 changed, and `analyze --rescore` re-applies them without reading any images. Add your own
 vocabulary with `[analyze] species_extra` and `scenes_extra`.
 
-### 3 · Shortlist
+### 3 · Cull <sub>(no GPU, seconds)</sub>
 
-Filters combine on `ls`, `pick`, `reject` and `unpick`:
+Built only from what `analyze` stored, so it needs no GPU and no model download.
+
+```bash
+darkroom groups                          # how far collapsing groups shrinks each staging set
+darkroom groups --set animals --sheets ~/review/groups   # one contact sheet per group, keeper marked
+darkroom ls --sort score -n 24 --sheet top.jpg           # best 24 by aesthetic score, as a contact sheet
+darkroom report --best 5                 # five highest-scoring photos of every album
+```
+
+| Group | Rule |
+|---|---|
+| 📸 **versions** | exports of one camera frame (`DSC01234.jpg`, `DSC01234-Enhanced-NR.jpg`, `DSC01234-HDR-2.jpg`) or one raw, taken within 60 s |
+| ⚡ **burst** | same camera, ≤ 30 s apart, CLIP similarity ≥ 0.92 |
+| 🪞 **near-dup** | CLIP similarity ≥ 0.96, whenever taken |
+| 📂 **copy** | the same export saved into two album folders (same name, camera and second); the larger album keeps the original |
+
+Burst and near-dup pairs must also share an orientation and a **layout**: 32 × 32 greyscale
+thumbnails, brightness-normalised, correlating ≥ 0.75. CLIP alone calls every frame in a slot
+canyon a duplicate; the layout check is what tells two compositions apart. Groups use complete
+linkage (every member matches every other), so a slow pan never chains into one giant group.
+Layouts are read once (about 0.2 s a photo) and cached.
+
+The **suggested keeper** is the highest-scoring frame among those whose subject is at least 85 % as
+sharp as the group's sharpest; a frame you already picked always wins. The **aesthetic score** is
+the LAION aesthetic predictor on the stored CLIP embedding: roughly 1–10, most photos 4.5–6.5.
+Both are suggestions. Nothing is rejected automatically. Thresholds live in `[cull]`.
+
+### 4 · Shortlist
+
+Filters combine on `ls`, `pick`, `reject` and `unpick` (`--best-of-group` and `--min-score` on
+`ls` and `pick`):
 
 ```bash
 darkroom ls   --people none --scene sunset
 darkroom ls   --category animals --species bird     # a species, or a group: bird, mammal, insect, sea life…
 darkroom pick -a 2025-alaska --lr-pick              # also --lr-rating 4, --lr-collection, --lr-keyword
 darkroom pick --people hidden                       # no recognisable person anywhere
+darkroom pick --people hidden --best-of-group --min-score 6   # one frame per burst, best-looking only
 darkroom pick "2025/*Alaska/DSC0*"                  # path globs or public ids
 darkroom reject <id-or-glob>
 darkroom unpick <id-or-glob>
@@ -234,7 +267,7 @@ from staging; publish through `build` and `push`.
 
 </details>
 
-### 4 · Build
+### 5 · Build
 
 ```bash
 darkroom build -j 3     # render picked photos; up-to-date ones are skipped
@@ -278,7 +311,7 @@ produces a new folder and every object is cached for a year (`immutable`). Brows
 `Content-Disposition` for `<img>`, so the same original displays in a viewer *and* downloads from a
 button. Budget about **26 MB per photo** for a 45 MP camera, three quarters of it the original.
 
-### 5 · Publish
+### 6 · Publish
 
 ```bash
 darkroom manifest       # photos.json + albums.json into [site] manifest_dir
@@ -419,7 +452,7 @@ An image URL is `<cdn>/<base>/w<width>.<format>`, which maps straight onto `<pic
 | Path | What |
 |---|---|
 | `~/.config/darkroom/darkroom.toml` | configuration (no secrets) |
-| `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings (`[paths] state`) |
+| `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings, layouts (`[paths] state`) |
 | `~/.local/share/darkroom/out/` | rendered files, mirroring the bucket layout (`[paths] out`) |
 | `~/.cache/huggingface`, `~/.cache/darkroom/models` | model weights |
 
@@ -430,7 +463,8 @@ Picks and public ids live in the database, so back it up once you publish.
 <details>
 <summary><b>🤖 Models</b></summary>
 
-All models run locally; weights download from their publishers on first use.
+All models run locally; weights download from their publishers on first use, except the tiny
+aesthetic head, which ships with darkroom.
 
 | Task | Model | Licence |
 |---|---|---|
@@ -438,6 +472,7 @@ All models run locally; weights download from their publishers on first use.
 | Animals (open vocabulary) | [OWLv2 base](https://huggingface.co/google/owlv2-base-patch16-ensemble) | Apache-2.0 |
 | Species, scenes, embeddings | [CLIP ViT-L/14](https://huggingface.co/openai/clip-vit-large-patch14) | MIT |
 | Faces | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (OpenCV Zoo) | MIT |
+| Aesthetic score | [LAION improved aesthetic predictor](https://github.com/christophschuhmann/improved-aesthetic-predictor) (`sac+logos+ava1-l14-linearMSE`), bundled as one 768-weight vector (see `scripts/collapse_aesthetic.py`) | Apache-2.0 |
 
 **Known limits:** close relatives get swapped (river and sea otter, dove and pigeon). The group (bird,
 mammal, insect…) is reliable; the species is a strong suggestion. Animals under about 24 px at
@@ -457,6 +492,7 @@ uv run pytest -q        # synthetic photos; needs libvips + exiftool, no GPU or 
 |---|---|
 | `scan.py` · `lightroom.py` | index the archive, import catalogs |
 | `analyze.py` · `labels.py` | people, animals, species, scenes, faces |
+| `similar.py` · `aesthetic.py` · `sheet.py` | groups and keepers, aesthetic score, contact sheets |
 | `curate.py` · `stage.py` | filters, pick rules, staging |
 | `render.py` | build and privacy scrubbing |
 | `manifest.py` · `push.py` | site contract, R2 upload |
@@ -471,4 +507,5 @@ Bump `analyze_version.py` when analysis output changes, and record design change
 
 darkroom is released under the [Apache License 2.0](LICENSE). The licence covers the code only:
 your photos stay yours, and the licence you publish them under is set separately in
-`[privacy] license` (CC BY 4.0 by default).
+`[privacy] license` (CC BY 4.0 by default). The bundled aesthetic weights are derived from LAION's
+Apache-2.0 predictor; see [NOTICE](NOTICE).
