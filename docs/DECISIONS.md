@@ -36,6 +36,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-027](#d-027) | Reviews are named rounds in the database; publishing from the screen is opt-in and two-step | Accepted |
 | [D-028](#d-028) | The site's home page mixes story cards into the masonry and shows captions on hover | Accepted |
 | [D-029](#d-029) | Captions are drafted, linted and approved before they publish | Accepted |
+| [D-030](#d-030) | Comparing caption sources happens blind, on the review screen | Accepted |
 
 ---
 
@@ -282,6 +283,13 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 **Why:** Hand-written caption rounds worked, but they took three passes to sound like the photographer. A draft → lint → human approval loop keeps the speed of drafting without letting a generated line go live unread.
 
 **Alternatives:** Writing captions straight into the manifest (no review); one built-in model (ties a public tool to specific hardware); captions in a separate file next to the site (splits the source of truth).
+
+### D-030
+**Decision:** caption runs from different models (or people) are stored as *candidates*, one per photo and source. `darkroom captions review` shows them blind, as A/B/C in a stable per-photo shuffle, with **Reveal sources** and a tally per source. Picking one loads it into the editable caption box; approving writes the caption and records the winning source (`edit:<source>` when changed).
+
+**Why:** The first comparison ran on a separate static page whose picks lived in the browser and had to be copied back by hand. On the review screen, picks land in the database and go live on the next push like any approved caption.
+
+**Alternatives:** A separate comparison page (a second tool and a manual hand-off); showing sources openly (biases the pick, and it's still one click away).
 
 ### D-015 / D-024 addendum (2026-12-14): owner overrides
 A held photo can still be published when the owner, after seeing why it was held, explicitly keeps it. Holds are advice, not vetoes. The override is recorded with the round's marks.

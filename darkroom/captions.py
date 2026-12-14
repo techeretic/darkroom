@@ -158,10 +158,17 @@ def edit(con: sqlite3.Connection, cfg, photo_id: int, text: str) -> None:
     con.commit()
 
 
-def approve(con: sqlite3.Connection, cfg, photo_id: int, text: str | None = None, force: bool = False) -> str:
-    """Publish a draft as the photo's caption (on the next push). Refuses a draft that fails lint unless forced."""
+def approve(con: sqlite3.Connection, cfg, photo_id: int, text: str | None = None, force: bool = False,
+            source: str | None = None) -> str:
+    """Publish a draft as the photo's caption (on the next push). Refuses a draft that fails lint unless forced.
+    With `source` (a candidate's source), records where the approved text came from."""
     if text is not None:
         edit(con, cfg, photo_id, text)
+        if source:
+            cand = con.execute("SELECT text FROM caption_candidates WHERE photo_id = ? AND source = ?",
+                               (photo_id, source)).fetchone()
+            label = source if cand and " ".join(cand["text"].split()) == " ".join(text.split()) else f"edit:{source}"
+            con.execute("UPDATE caption_drafts SET source = ? WHERE photo_id = ?", (label, photo_id))
     row = con.execute("SELECT * FROM caption_drafts WHERE photo_id = ?", (photo_id,)).fetchone()
     if row is None:
         raise CaptionError(f"photo {photo_id} has no caption draft")
@@ -181,6 +188,44 @@ def reject(con: sqlite3.Connection, photo_id: int) -> None:
     con.commit()
     if not n:
         raise CaptionError(f"photo {photo_id} has no open caption draft")
+
+
+# --- candidates (comparing several sources on the same photos) ---------------------------------------
+
+def add_candidate(con: sqlite3.Connection, cfg, photo_id: int, source: str, text: str,
+                  seconds: float | None = None) -> None:
+    text = " ".join(text.split())
+    con.execute(
+        """INSERT INTO caption_candidates (photo_id, source, text, lint, seconds, created) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(photo_id, source) DO UPDATE SET text = excluded.text, lint = excluded.lint,
+             seconds = excluded.seconds, created = excluded.created""",
+        (photo_id, source, text, json.dumps(lint(text, cfg)), seconds, db.now()))
+
+
+def candidates(con: sqlite3.Connection, ids=None) -> dict[int, list[sqlite3.Row]]:
+    out: dict[int, list[sqlite3.Row]] = {}
+    for r in con.execute("SELECT * FROM caption_candidates ORDER BY source"):
+        if ids is None or r["photo_id"] in ids:
+            out.setdefault(r["photo_id"], []).append(r)
+    return out
+
+
+def read_run(con: sqlite3.Connection, path: Path, source: str | None = None) -> list[tuple[int, str, str, float | None]]:
+    """A `captions draft --out` file (or any JSONL with id and caption). The source is --name, the line's
+    model, or the file name."""
+    items = read_import(con, path)
+    meta = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            d = json.loads(line)
+            meta[str(d["id"])] = d
+    out = []
+    by_public = {r["public_id"]: r["id"] for r in con.execute("SELECT id, public_id FROM photos WHERE public_id IS NOT NULL")}
+    rev = {v: k for k, v in by_public.items()}
+    for pid, text in items:
+        m = meta.get(str(pid)) or meta.get(rev.get(pid, ""), {}) or {}
+        out.append((pid, text, source or m.get("model") or path.stem, m.get("seconds")))
+    return out
 
 
 # --- images ------------------------------------------------------------------------------------------

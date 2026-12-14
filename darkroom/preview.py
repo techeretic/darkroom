@@ -50,10 +50,14 @@ def _entry(row: sqlite3.Row, a: sqlite3.Row | None, b: dict, score: float | None
     }
 
 
-def _caption(row: sqlite3.Row, d: sqlite3.Row | None) -> dict:
+def _caption(row: sqlite3.Row, d: sqlite3.Row | None, cands: list | None = None) -> dict:
     out = {"caption": (row["caption"] or row["src_caption"] or "").strip() or None}
     if d is not None and d["status"] != "rejected":
-        out["draft"] = {"text": d["text"], "status": d["status"], "lint": json.loads(d["lint"] or "[]")}
+        out["draft"] = {"text": d["text"], "status": d["status"], "lint": json.loads(d["lint"] or "[]"),
+                        "source": d["source"]}
+    if cands:
+        out["candidates"] = [{"source": c["source"], "text": c["text"], "lint": json.loads(c["lint"] or "[]"),
+                              "seconds": c["seconds"]} for c in cands]
     return out
 
 
@@ -97,6 +101,7 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
             return r, None, e
 
     drafts = captions.drafts(con)
+    cands = captions.candidates(con)
     entries, errors = [], []
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for fut in as_completed([pool.submit(work, r) for r in rows]):
@@ -105,7 +110,7 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
                 errors.append((r["path"], str(e)))
             else:
                 entries.append({**_entry(r, found.get(r["id"]), b, scores.get(r["id"])),
-                                **_caption(r, drafts.get(r["id"])), **((extra or {}).get(r["id"]) or {})})
+                                **_caption(r, drafts.get(r["id"]), cands.get(r["id"])), **((extra or {}).get(r["id"]) or {})})
             if on_done:
                 on_done()
     entries.sort(key=lambda p: (-(p["score"] or 0), p["id"]))
@@ -165,9 +170,10 @@ class _Handler(SimpleHTTPRequestHandler):
             try:
                 rows = {r["id"]: r for r in con.execute("SELECT id, caption, src_caption FROM photos")}
                 ds = captions.drafts(con, ids=self.ids)
+                cs = captions.candidates(con, ids=self.ids)
             finally:
                 con.close()
-            return self._json(200, {str(i): _caption(rows[i], ds.get(i)) for i in self.ids if i in rows})
+            return self._json(200, {str(i): _caption(rows[i], ds.get(i), cs.get(i)) for i in self.ids if i in rows})
         if self.path == "/api/publish":
             if self.publisher is None:
                 return self._json(404, {"error": "publishing is off; start with --allow-publish"})
@@ -216,6 +222,9 @@ class _Handler(SimpleHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self._json(400, {"error": "bad request"})
         text = body.get("text")
+        source = body.get("source")
+        if source is not None and (not isinstance(source, str) or len(source) > 100):
+            return self._json(400, {"error": "bad source"})
         if pid not in self.ids or action not in ("save", "approve", "reject") or \
                 (text is not None and (not isinstance(text, str) or len(text) > 2000)):
             return self._json(400, {"error": "unknown photo, action or text"})
@@ -231,16 +240,17 @@ class _Handler(SimpleHTTPRequestHandler):
                     captions.edit(con, cfg, pid, text)
                 elif action == "approve":
                     captions.approve(con, cfg, pid, text=text if text is not None else None,
-                                     force=body.get("force") is True)
+                                     force=body.get("force") is True, source=source)
                 else:
                     captions.reject(con, pid)
                 row = con.execute("SELECT id, caption, src_caption FROM photos WHERE id = ?", (pid,)).fetchone()
                 d = captions.drafts(con, ids=[pid]).get(pid)
+                cs = captions.candidates(con, ids=[pid]).get(pid)
             except captions.CaptionError as e:
                 return self._json(409, {"error": str(e)})
             finally:
                 con.close()
-        return self._json(200, {"id": pid, **_caption(row, d)})
+        return self._json(200, {"id": pid, **_caption(row, d, cs)})
 
     def do_POST(self):
         if self.path == "/api/publish":

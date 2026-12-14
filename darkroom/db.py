@@ -108,6 +108,16 @@ CREATE TABLE IF NOT EXISTS caption_drafts (
   created  TEXT NOT NULL,
   updated  TEXT NOT NULL
 );
+-- Competing caption suggestions for a photo (darkroom captions compare): one per source, picked on the review screen.
+CREATE TABLE IF NOT EXISTS caption_candidates (
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  source   TEXT NOT NULL,
+  text     TEXT NOT NULL,
+  lint     TEXT,
+  seconds  REAL,
+  created  TEXT NOT NULL,
+  PRIMARY KEY (photo_id, source)
+);
 -- Tiny greyscale layout (32x32, mean-removed, unit norm, float16) for duplicate checks (darkroom groups).
 CREATE TABLE IF NOT EXISTS layouts (
   photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,

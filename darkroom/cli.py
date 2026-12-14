@@ -994,6 +994,8 @@ def captions_draft(
     model: Annotated[Optional[str], typer.Option("--model", help="Override [captions] model for this run")] = None,
     extra: Annotated[Optional[str], typer.Option("--extra", help='Extra request fields as JSON, e.g. '
                                                  '\'{"reasoning_effort": "low"}\'')] = None,
+    compare: Annotated[bool, typer.Option("--compare", help="Store this run as candidates to pick from on the "
+                                          "review screen (darkroom captions review), next to other runs")] = False
 ):
     """Draft captions with the [captions] backend. Drafts are stored, never published, until approved.
 
@@ -1014,7 +1016,9 @@ def captions_draft(
         except (ValueError, TypeError):
             fail("--extra must be a JSON object")
     rows = _caption_rows(patterns, album, status, include_captioned)
-    have = {} if out else cap.drafts(con)
+    if out and compare:
+        fail("--out and --compare are two different places for a run; pick one")
+    have = {} if (out or compare) else cap.drafts(con)
     rows = [r for r in rows if r["id"] not in have or (redraft and have[r["id"]]["status"] != "approved")][:limit]
     if not rows:
         fail("nothing to caption (photos with a caption or a draft are skipped; see --include-captioned, --redraft)")
@@ -1039,7 +1043,10 @@ def captions_draft(
             try:
                 t0 = time.monotonic()
                 text = cap.openai_draft(cfg, r, cap.facts(r, cfg, found.get(r["id"])), rule_text)
-                if sink:
+                if compare:
+                    cap.add_candidate(con, cfg, r["id"], cfg["captions"]["model"] or "model", text,
+                                      round(time.monotonic() - t0, 2))
+                elif sink:
                     sink.write(json.dumps({"id": r["id"], "public_id": r["public_id"], "caption": text,
                                            "model": cfg["captions"]["model"], "lint": cap.lint(text, cfg),
                                            "seconds": round(time.monotonic() - t0, 2)}, ensure_ascii=False) + "\n")
@@ -1056,6 +1063,10 @@ def captions_draft(
     if sink:
         sink.close()
         console.print(f"wrote {ok} caption(s) to {out}" + (f", {bad} failed" if bad else ""))
+        return
+    if compare:
+        console.print(f"stored {ok} candidate(s) from {cfg['captions']['model'] or 'model'}"
+                      + (f", {bad} failed" if bad else "") + "; pick on darkroom captions review")
         return
     flagged = sum(1 for d in cap.drafts(con, "draft").values() if json.loads(d["lint"] or "[]"))
     console.print(f"drafted {ok} caption(s)" + (f", {bad} failed" if bad else "")
@@ -1176,6 +1187,52 @@ def captions_reject(photos: Annotated[list[str], typer.Argument(help="Photo ids 
     console.print("done")
 
 
+@captions_app.command("compare")
+def captions_compare(
+    runs: Annotated[list[Path], typer.Argument(help="Run files from `captions draft --out` (or any JSONL with id "
+                                                    "and caption)")],
+    name: Annotated[Optional[str], typer.Option("--name", help="Source name for a single file (default: the "
+                                                               "line's model, else the file name)")] = None,
+    with_drafts: Annotated[bool, typer.Option("--with-drafts/--no-drafts",
+                                              help="Offer open drafts as a candidate too")] = True,
+):
+    """Load caption runs as candidates to compare side by side on the review screen (blind, A/B/C).
+
+    \b
+    darkroom captions draft --out model-a.jsonl --url … --model a
+    darkroom captions draft --out model-b.jsonl --url … --model b
+    darkroom captions compare model-a.jsonl model-b.jsonl
+    darkroom captions review          # pick one per photo, edit, approve
+    """
+    from . import captions as cap
+
+    con, cfg = state.con, state.cfg
+    if name and len(runs) > 1:
+        fail("--name works with one file at a time")
+    total = 0
+    for f in runs:
+        if not f.exists():
+            fail(f"no such file: {f}")
+        try:
+            items = cap.read_run(con, f, name)
+        except (cap.CaptionError, ValueError, KeyError) as e:
+            fail(f"{f}: {e}")
+        for pid, text, source, secs in items:
+            cap.add_candidate(con, cfg, pid, source, text, secs)
+        total += len(items)
+        console.print(f"{f.name}: {len(items)} candidate(s) as {sorted({x[2] for x in items})}")
+    if with_drafts:
+        n = 0
+        for pid, d in cap.drafts(con, "draft").items():
+            if con.execute("SELECT 1 FROM caption_candidates WHERE photo_id = ?", (pid,)).fetchone():
+                cap.add_candidate(con, cfg, pid, d["source"] or "draft", d["text"])
+                n += 1
+        if n:
+            console.print(f"open drafts: {n} candidate(s)")
+    con.commit()
+    console.print(f"{total} candidate(s) loaded; darkroom captions review to pick")
+
+
 @captions_app.command("review")
 def captions_review(
     round_name: Annotated[Optional[str], typer.Option("--round", "-r")] = None,
@@ -1183,12 +1240,14 @@ def captions_review(
     port: Annotated[int, typer.Option()] = 8790,
     jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
 ):
-    """Open the review screen on every photo with an open caption draft, to edit and approve them."""
+    """Open the review screen on every photo with an open caption draft or candidates, to pick, edit and approve."""
     from . import captions as cap
 
-    open_ids = list(cap.drafts(state.con, "draft"))
+    approved = {i for i, d in cap.drafts(state.con).items() if d["status"] == "approved"}
+    open_ids = list(dict.fromkeys(list(cap.drafts(state.con, "draft"))
+                                  + [i for i in cap.candidates(state.con) if i not in approved]))
     if not open_ids:
-        fail("no open caption drafts (darkroom captions draft, or import some)")
+        fail("no open caption drafts or candidates (darkroom captions draft / compare, or import some)")
     keys = [r["public_id"] or str(r["id"]) for r in state.con.execute(
         f"SELECT id, public_id FROM photos WHERE id IN ({','.join('?' * len(open_ids))})", open_ids)]
     review(patterns=keys, preset="captions", round_name=round_name or f"captions-{db.now()[:10]}",

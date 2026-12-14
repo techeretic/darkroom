@@ -408,8 +408,17 @@ flowchart LR
   The viewer shows the draft in an editable box with **Save draft**, **Approve caption** and
   **Reject draft**; approving moves to the next photo. `captions list`, `lint`, `approve --all-clean`
   and `reject` do the same from the terminal.
-- **Comparing models.** `darkroom captions draft --out run.jsonl --url … --model …` writes one run to a
-  file instead of the drafts, so several models can caption the same photos. `--extra '{"reasoning_effort": "low"}'`
+- **Comparing models.** Caption the same photos with several models, then pick blind on the review screen:
+
+  ```bash
+  darkroom captions draft --compare --url http://localhost:8000/v1 --model model-a
+  darkroom captions draft --compare --url http://localhost:11434/v1 --model model-b
+  darkroom captions compare their-run.jsonl     # or load runs written with --out, or by hand
+  darkroom captions review                      # A/B/C in a shuffled order; Reveal sources shows who wrote which
+  ```
+
+  Picking a candidate loads it into the caption box to edit; approving records which source won
+  (`edit:<source>` when you changed it). `darkroom captions draft --out run.jsonl` still writes a run to a file. `--extra '{"reasoning_effort": "low"}'`
   passes extra request fields; `[captions] max_tokens` leaves room for reasoning models.
 
 ### 5 · Build

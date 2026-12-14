@@ -87,6 +87,15 @@
     color: var(--fg); background: #141418; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   #cap .ca { display: flex; gap: 6px; flex-wrap: wrap; }
   #cap .live { font-size: 12px; color: var(--dim); }
+  #cap .cands { display: flex; flex-direction: column; gap: 6px; }
+  #cap .cand { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; text-align: left; padding: 8px 10px;
+               border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg);
+               font: inherit; font-size: 14px; line-height: 1.4; cursor: pointer; }
+  #cap .cand:hover { border-color: var(--dim); }
+  #cap .cand.on { border-color: #1f6b3a; background: #10351f; }
+  #cap .cand .l { font-weight: 700; font-size: 12px; color: var(--dim); padding-top: 2px; min-width: 18px; }
+  #cap .cand .m { grid-column: 2; font-size: 11px; color: var(--dim); display: flex; gap: 6px; flex-wrap: wrap; }
+  #cap .tally { font-size: 12px; color: var(--dim); }
   .round { color: var(--dim); font-size: 12px; }
   .round b { color: var(--fg); font-weight: 600; }
   #pubBtn { margin-left: 4px; background: linear-gradient(90deg,#ff4d6d,#ff9a5a); color: #1a0508; border: 0; border-radius: 8px;
@@ -216,9 +225,37 @@ function bar() {
     ${capBox(p)}
     ${(p.why || p.flags) ? `<div id="why">${(p.flags || []).map(f => `<span class="w">⚠ ${esc(f)}</span>`).join("")}${(p.why || []).map(w => `<span>${esc(w)}</span>`).join("")}</div>` : ""}`;
 }
-let served = false;
+let served = false, reveal = false;
+function _h(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function candOrder(p) {  // a stable shuffle per photo, so the order says nothing about the source
+  return [...p.candidates].sort((a, b) => _h(p.id + "|" + a.source) - _h(p.id + "|" + b.source));
+}
+function tally() {
+  const n = {};
+  for (const q of photos) if (q.candidates && q.draft && q.draft.status === "approved" && q.draft.source)
+    n[q.draft.source.replace(/^edit:/, "")] = (n[q.draft.source.replace(/^edit:/, "")] || 0) + 1;
+  const t = Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
+  return reveal ? (t || "nothing approved yet") : `${Object.values(n).reduce((a, b) => a + b, 0)} approved`;
+}
+function candBox(p) {
+  if (!p.candidates || !p.candidates.length) return "";
+  const text = p.draft ? p.draft.text : p.caption;
+  return `<div class="cands">${candOrder(p).map((c, i) => {
+    const on = p._pick ? p._pick === c.source : (text != null && text === c.text);
+    return `<button class="cand${on ? " on" : ""}" onclick="pickCand(${i})" aria-pressed="${on}">
+      <span class="l">${reveal ? "" : String.fromCharCode(65 + i)}</span><span>${esc(c.text)}</span>
+      <span class="m">${reveal ? `<b>${esc(c.source)}</b>` : ""}${(c.lint || []).map(l => `<span class="lint">⚠ ${esc(l)}</span>`).join("")}${reveal && c.seconds ? `<span>${c.seconds}s</span>` : ""}</span></button>`;
+  }).join("")}</div>
+  <div class="ch"><button onclick="toggleReveal()">${reveal ? "Hide sources" : "Reveal sources"}</button><span class="tally">${tally()}</span></div>`;
+}
+function pickCand(i) {
+  const p = shown[cur]; const c = candOrder(p)[i]; if (!c) return;
+  p._pick = c.source; $("#capText").value = c.text;
+  document.querySelectorAll("#cap .cand").forEach((b, j) => { b.classList.toggle("on", j === i); b.setAttribute("aria-pressed", j === i); });
+}
+function toggleReveal() { reveal = !reveal; const p = shown[cur]; const t = $("#capText").value; $("#cap").outerHTML = capBox(p); $("#capText").value = t; }
 function capBox(p) {
-  if (!served && !p.draft && !p.caption) return "";
+  if (!served && !p.draft && !p.caption && !(p.candidates || []).length) return "";
   const d = p.draft, text = d ? d.text : (p.caption || "");
   const st = d ? d.status : (p.caption ? "live" : "none");
   const lint = d && d.status === "draft" ? (d.lint || []).map(l => `<span class="lint">⚠ ${esc(l)}</span>`).join("") : "";
@@ -226,19 +263,22 @@ function capBox(p) {
   const btns = served ? `<div class="ca"><button onclick="capAct('save')">Save draft</button>
       <button class="k" onclick="capAct('approve')">Approve caption</button>
       ${d && d.status === "draft" ? `<button class="x" onclick="capAct('reject')">Reject draft</button>` : ""}</div>` : "";
-  return `<div id="cap"><div class="ch"><b>Caption</b><span class="st ${st}">${st === "none" ? "no caption" : st}</span>${lint}</div>
-    <textarea id="capText" placeholder="Write a caption">${esc(text)}</textarea>${live}${btns}</div>`;
+  const hint = (p.candidates || []).length ? `<span>· pick one below, edit it if you like, then approve</span>` : "";
+  return `<div id="cap"><div class="ch"><b>Caption</b><span class="st ${st}">${st === "none" ? "no caption" : st}</span>${lint}${hint}</div>
+    ${candBox(p)}<textarea id="capText" placeholder="Write a caption">${esc(text)}</textarea>${live}${btns}</div>`;
 }
 async function capAct(action) {
   const p = shown[cur]; if (!p) return;
   const text = $("#capText").value;
   const body = { id: p.id, action };
   if (action !== "reject") body.text = text;
+  if (action === "approve" && p._pick) body.source = p._pick;
   const r = await fetch("api/caption", { method: "POST", headers: { "Content-Type": "application/json", "X-Darkroom": "1" },
     body: JSON.stringify(body) });
   const res = await r.json().catch(() => ({}));
   if (!r.ok) { toast(res.error || `failed (${r.status})`); return; }
   p.caption = res.caption; if (res.draft) p.draft = res.draft; else delete p.draft;
+  if (res.candidates) p.candidates = res.candidates;
   toast(action === "approve" ? "Approved: live on the next publish" : action === "reject" ? "Draft rejected" : "Draft saved");
   if (action === "approve" && meta && meta.preset === "captions" && cur + 1 < shown.length) open(cur + 1); else bar();
 }
@@ -413,7 +453,8 @@ let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(ren
     for (const p of photos) if (st[p.id]) p.status = st[p.id];
     served = true;
     const cs = await (await fetch("api/captions", { cache: "no-store" })).json();
-    for (const p of photos) if (cs[p.id]) { p.caption = cs[p.id].caption; if (cs[p.id].draft) p.draft = cs[p.id].draft; else delete p.draft; }
+    for (const p of photos) if (cs[p.id]) { p.caption = cs[p.id].caption; if (cs[p.id].draft) p.draft = cs[p.id].draft; else delete p.draft;
+      if (cs[p.id].candidates) p.candidates = cs[p.id].candidates; }
   } catch (e) { document.querySelectorAll(".help").forEach(h => h.textContent = "read-only (open with darkroom preview --serve to keep / skip)"); }
   render();
 })();
