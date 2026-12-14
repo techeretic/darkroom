@@ -240,7 +240,7 @@ gallery and nothing is rejected automatically.
 auto-rejecting all but the suggested keeper (too often both frames are worth keeping).
 
 ### D-026
-**Decision:** Captions are stored in `photos.caption`; `darkroom annotate --caption` and direct DB writes both work. They go out in `photos.json` as `caption`, and a caption set in darkroom takes priority over one imported from Lightroom. The site's full-screen viewer shows the caption first, then the photo details (album, date, camera settings, size, downloads).
+**Decision:** Captions are stored in `photos.caption`; `darkroom set --caption` and direct DB writes both work. They go out in `photos.json` as `caption`, and a caption set in darkroom takes priority over one imported from Lightroom. The site's full-screen viewer shows the caption first, then the photo details (album, date, camera settings, size, downloads).
 
 **Why:** A photo's story is what visitors remember, so it should come before the technical details. Keeping captions in darkroom means the site stays a pure reader of the manifest.
 
