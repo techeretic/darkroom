@@ -78,6 +78,26 @@ CREATE TABLE IF NOT EXISTS embeddings (
   dim      INTEGER NOT NULL,
   vec      BLOB NOT NULL
 );
+-- Review rounds (darkroom review): a named selection reviewed on its own screen; decisions live in photos.status.
+CREATE TABLE IF NOT EXISTS rounds (
+  name     TEXT PRIMARY KEY,
+  preset   TEXT,
+  filters  TEXT NOT NULL,                -- JSON of the selection that made the round
+  created  TEXT NOT NULL,
+  updated  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS round_photos (
+  round    TEXT NOT NULL REFERENCES rounds(name) ON DELETE CASCADE,
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  PRIMARY KEY (round, photo_id)
+);
+-- Every keep / skip made on a review screen, oldest first.
+CREATE TABLE IF NOT EXISTS marks (
+  round    TEXT NOT NULL,
+  photo_id INTEGER NOT NULL,
+  status   TEXT NOT NULL,
+  at       TEXT NOT NULL
+);
 -- Tiny greyscale layout (32x32, mean-removed, unit norm, float16) for duplicate checks (darkroom groups).
 CREATE TABLE IF NOT EXISTS layouts (
   photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,

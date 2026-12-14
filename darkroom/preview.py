@@ -67,10 +67,11 @@ def _reuse_publish_render(cfg, r, out: Path) -> None:
 
 
 def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs: int = 3, on_done=None,
-          groups=None) -> dict:
+          groups=None, extra: dict[int, dict] | None = None, meta: dict | None = None) -> dict:
     """Render `rows` into `out` with the publish pipeline and write the gallery. Returns counts and errors.
 
-    With `groups` (similar.Group list), the gallery opens on a side-by-side review of each group."""
+    With `groups` (similar.Group list), the gallery opens on a side-by-side review of each group.
+    `extra` adds fields per photo id (review reasons and flags); `meta` describes the round for the screen."""
     out.mkdir(parents=True, exist_ok=True)
     scores = aesthetic.scores(con)
     found = curate.analysis_by_photo(con)
@@ -95,11 +96,14 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
             if e is not None:
                 errors.append((r["path"], str(e)))
             else:
-                entries.append(_entry(r, found.get(r["id"]), b, scores.get(r["id"])))
+                entries.append({**_entry(r, found.get(r["id"]), b, scores.get(r["id"])),
+                                **((extra or {}).get(r["id"]) or {})})
             if on_done:
                 on_done()
     entries.sort(key=lambda p: (-(p["score"] or 0), p["id"]))
     data = {"photos": entries}
+    if meta:
+        data["meta"] = meta
     if groups:
         have = {e["id"] for e in entries}
         data["groups"] = [{"id": g.id, "album": g.album, "members": [m for m in g.members if m in have],
@@ -116,6 +120,8 @@ class _Handler(SimpleHTTPRequestHandler):
 
     db_path: Path
     ids: frozenset[int]
+    round: str | None = None
+    publisher = None  # review.Publisher when publishing from the screen is allowed
     lock = threading.Lock()
 
     def log_message(self, fmt, *args):  # keep the console quiet
@@ -145,20 +151,59 @@ class _Handler(SimpleHTTPRequestHandler):
             finally:
                 con.close()
             return self._json(200, {str(r["id"]): r["status"] for r in rows if r["id"] in self.ids})
+        if self.path == "/api/publish":
+            if self.publisher is None:
+                return self._json(404, {"error": "publishing is off; start with --allow-publish"})
+            return self._json(200, self.publisher.state)
         return super().do_GET()
 
-    def do_POST(self):
-        if self.path != "/api/mark":
-            return self._json(404, {"error": "not found"})
+    def _body(self) -> dict | None:
         # A custom header forces a CORS preflight, which this server never answers: other sites can't post here.
         if self.headers.get("X-Darkroom") != "1" or self.headers.get("Content-Type") != "application/json":
-            return self._json(403, {"error": "forbidden"})
+            self._json(403, {"error": "forbidden"})
+            return None
         try:
             n = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(min(n, 1024)))
+            if not isinstance(body, dict):
+                raise TypeError
+            return body
+        except (ValueError, TypeError):
+            self._json(400, {"error": "bad request"})
+            return None
+
+    def _publish(self):
+        if self.publisher is None:
+            return self._json(404, {"error": "publishing is off; start with --allow-publish"})
+        body = self._body()
+        if body is None:
+            return
+        from .review import ReviewError
+
+        step = body.get("step")
+        if step not in ("prepare", "run"):
+            return self._json(400, {"error": "step must be prepare or run"})
+        if step == "run" and body.get("confirm") is not True:
+            return self._json(400, {"error": "publishing needs confirm: true"})
+        try:
+            return self._json(202, self.publisher.start(step, body.get("token")))
+        except ReviewError as e:
+            return self._json(409, {"error": str(e)})
+
+    def do_POST(self):
+        if self.path == "/api/publish":
+            return self._publish()
+        if self.path != "/api/mark":
+            return self._json(404, {"error": "not found"})
+        body = self._body()
+        if body is None:
+            return
+        try:
             pid, status = int(body["id"]), body["status"]
         except (ValueError, KeyError, TypeError):
             return self._json(400, {"error": "bad request"})
+        if self.publisher is not None and self.publisher.busy():
+            return self._json(409, {"error": "publishing is running; wait for it to finish"})
         if pid not in self.ids or status not in STATUSES:
             return self._json(400, {"error": "unknown photo or status"})
         with self.lock:
@@ -170,15 +215,21 @@ class _Handler(SimpleHTTPRequestHandler):
                     if held:
                         return self._json(409, {"error": "a person is the subject; pick it with --allow-people"})
                 curate.set_status(con, [row], status)
+                if self.round:
+                    from .review import log_mark
+
+                    log_mark(con, self.round, pid, status)
             finally:
                 con.close()
         return self._json(200, {"id": pid, "status": status})
 
 
-def make_server(cfg, out: Path, host: str, port: int) -> ThreadingHTTPServer:
+def make_server(cfg, out: Path, host: str, port: int, round_name: str | None = None,
+                publisher=None) -> ThreadingHTTPServer:
     data = out / _DATA
     if not data.is_file():
         raise FileNotFoundError(f"no gallery in {out}; run `darkroom preview` with filters first")
     ids = frozenset(p["id"] for p in json.loads(data.read_text())["photos"])
-    handler = type("Handler", (_Handler,), {"db_path": cfg.db_path, "ids": ids})
+    handler = type("Handler", (_Handler,), {"db_path": cfg.db_path, "ids": ids, "round": round_name,
+                                            "publisher": publisher})
     return ThreadingHTTPServer((host, port), partial(handler, directory=str(out)))

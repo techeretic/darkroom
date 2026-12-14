@@ -48,9 +48,9 @@ def _content_match(a, category, people, species, scene) -> bool:
         if not any(needle in s["name"].lower() or needle in (s.get("group") or "").lower()
                    for s in json.loads(a["species"] or "[]")):
             return False
-    if scene:
-        needle = scene.lower()
-        if not any(needle in s["name"].lower() for s in json.loads(a["scenes"] or "[]")):
+    if scene:  # "sunset|aurora" matches either
+        needles = [n.strip().lower() for n in scene.split("|") if n.strip()]
+        if not any(n in s["name"].lower() for s in json.loads(a["scenes"] or "[]") for n in needles):
             return False
     return True
 
@@ -90,7 +90,7 @@ def select(
       category  people | animals | people+animals | scene
       people    none | any | background | subject | hidden (none, or background with no visible face)
       species   substring of a species or its group ("eagle", "bird", "insect")
-      scene     substring of a scene tag ("sunset", "night sky")
+      scene     substring of a scene tag ("sunset", "night sky"); "a|b" matches either
     Culling filters (need `darkroom analyze`; no GPU):
       best_of_group  drop the non-keepers of each burst / near-duplicate group (needs cfg)
       min_score      aesthetic score at least this (about 1-10; most photos are 4.5-6.5)

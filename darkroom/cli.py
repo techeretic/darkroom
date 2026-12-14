@@ -366,6 +366,168 @@ def preview(
             server.server_close()
 
 
+@app.command()
+def review(
+    patterns: PatternsArg = None,
+    preset: Annotated[Optional[str], typer.Option("--preset", "-p", help="A named selection: best | animals | "
+                                                  "landscapes | no-people, or one from [review.presets]")] = None,
+    round_name: Annotated[Optional[str], typer.Option("--round", "-r", help="Name of the round (default: the preset "
+                                                      "and today's date). An existing round is re-opened")] = None,
+    album: AlbumOpt = None, category: CatOpt = None, people: PeopleOpt = None, species: SpeciesOpt = None,
+    scene: SceneOpt = None, best_of_group: BestOpt = False, min_score: MinScoreOpt = None,
+    include_decided: Annotated[bool, typer.Option("--include-decided", help="Also show photos already kept or "
+                                                  "skipped (default: only undecided ones)")] = False,
+    allow_people: Annotated[bool, typer.Option("--allow-people", help="Include photos whose subject is a person")] = False,
+    no_analyze: Annotated[bool, typer.Option("--no-analyze", help="Don't run missing analysis first")] = False,
+    serve: Annotated[bool, typer.Option("--serve/--no-serve", help="Open the review screen when ready")] = True,
+    allow_publish: Annotated[bool, typer.Option("--allow-publish", help="Show a Publish button: renders your "
+                                                "keeps, shows what would change, and uploads only after you confirm")] = False,
+    list_: Annotated[bool, typer.Option("--list", help="List review rounds and their progress")] = False,
+    max_photos: Annotated[int, typer.Option("--max-photos", min=1, help="At most this many photos in a new round, "
+                                            "best scores first (each one is rendered in full)")] = 300,
+    jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
+    host: Annotated[str, typer.Option(help="Address to listen on; keep it private (localhost or a LAN address)")] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 8790,
+):
+    """Analyse, select, render and open a review screen in one step.
+
+    \b
+    darkroom review --preset animals          # a new round of undecided animal photos
+    darkroom review --round animals-2026-12-14 # re-open a round, decisions intact
+    darkroom review --list
+    """
+    from . import preview as pv
+    from . import review as rv
+
+    con, cfg = state.con, state.cfg
+    if list_:
+        t = Table("round", "preset", "photos", "kept", "skipped", "undecided", "created")
+        for r in rv.list_rounds(con):
+            t.add_row(r["name"], r["preset"] or "", str(r["n"]), str(r["kept"] or 0), str(r["skipped"] or 0),
+                      str(r["open"] or 0), r["created"][:16].replace("T", " "))
+        console.print(t)
+        return
+    try:
+        known = rv.presets(cfg)
+    except rv.ReviewError as e:
+        fail(str(e))
+    filters = {k: v for k, v in dict(album=album, category=category, people=people, species=species, scene=scene,
+                                     best_of_group=best_of_group or None, min_score=min_score).items() if v is not None}
+    existing = None
+    if round_name and not (preset or filters or patterns):
+        try:
+            existing = rv.get_round(con, rv.slug(round_name))
+        except rv.ReviewError as e:
+            fail(str(e))
+    if existing:
+        rnd, rows = existing
+        name = rnd["name"]
+        console.print(f"re-opening round [bold]{name}[/bold]: {len(rows)} photos")
+    else:
+        if preset:
+            if preset not in known:
+                fail(f"unknown preset {preset!r}; choose from {', '.join(known)}")
+            filters = {**known[preset], **filters}
+        if not (filters or patterns):
+            fail("say what to review: --preset NAME, filters such as --category animals, or a round with --round")
+        name = rv.slug(round_name or f"{preset or 'review'}-{db.now()[:10]}")
+        if con.execute("SELECT 1 FROM photos LIMIT 1").fetchone() is None:
+            console.print("the index is empty: scanning the sources first")
+            scan(no_lightroom=False, force_lightroom=False)
+        if rv.needs_analysis(filters) and not no_analyze:
+            base = curate.select(con, tuple(patterns or ()), album=filters.get("album"),
+                                 status=None if include_decided else "new", require_filter=False)
+            _catch_up(base, faces=filters.get("people") in ("hidden", "background"))
+        rows = _selection(patterns, filters.get("album"), category=filters.get("category"),
+                          people=filters.get("people"), species=filters.get("species"), scene=filters.get("scene"),
+                          status=None if include_decided else "new", best_of_group=bool(filters.get("best_of_group")),
+                          min_score=filters.get("min_score"), lr_pick=bool(filters.get("lr_pick")),
+                          lr_rating=filters.get("lr_rating"), lr_collection=filters.get("lr_collection"),
+                          lr_keyword=filters.get("lr_keyword"), require_filter=False)
+        if not allow_people and rows:
+            held, ok, unknown = curate.people_subjects(con, rows)
+            if held:
+                console.print(f"[yellow]left out {len(held)} photo(s) with a person as the subject[/yellow]")
+            if unknown:
+                console.print(f"[yellow]left out {len(unknown)} photo(s) not analysed yet[/yellow]")
+            rows = ok
+        if not rows:
+            fail("nothing new to review with these filters" + ("" if include_decided else
+                 " (photos already kept or skipped are left out; --include-decided shows them)"))
+        rows, over = rv.cap(con, rows, max_photos)
+        if over:
+            console.print(f"[yellow]{over} more matched; kept the {max_photos} best-scoring[/yellow] "
+                          "(raise --max-photos, or run another round after this one)")
+        rv.save_round(con, name, preset, filters, [r["id"] for r in rows])
+        _, rows = rv.get_round(con, name)
+        console.print(f"round [bold]{name}[/bold]: {len(rows)} photos")
+    groups = None
+    used = json.loads(existing[0]["filters"]) if existing else filters
+    if used.get("best_of_group"):  # the groups are already cached by the selection; only adds a reason line
+        from . import similar
+
+        try:
+            groups = similar.membership(similar.find_groups(con, cfg))
+        except Exception:  # groups only add a reason line; never block a review on them
+            groups = None
+    folder = rv.review_dir(cfg) / name
+    meta = {"round": name, "preset": existing[0]["preset"] if existing else preset, "publish": allow_publish,
+            "help": rv.PRESET_HELP.get(existing[0]["preset"] if existing else preset or "", "")}
+    with _progress() as prog:
+        task = prog.add_task("rendering", total=len(rows))
+        stats = pv.build(con, cfg, rows, folder, jobs=jobs or cfg["render"]["jobs"],
+                         on_done=lambda: prog.advance(task), extra=rv.explain(con, cfg, rows, groups), meta=meta)
+    console.print(f"{stats['photos']} photos, {human_bytes(stats['bytes'])} in {folder}")
+    for path, e in stats["errors"]:
+        err.print(f"[red]failed[/red] {path}: {e}")
+    if not serve:
+        console.print(f"open it later with: darkroom review --round {name}")
+        return
+    publisher = rv.Publisher(cfg, jobs=jobs) if allow_publish else None
+    try:
+        server = pv.make_server(cfg, folder, host, port, round_name=name, publisher=publisher)
+    except (FileNotFoundError, OSError) as e:
+        fail(str(e))
+    console.print(f"review [bold]{name}[/bold] at http://{host}:{port}/  (Ctrl-C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def _catch_up(rows, faces: bool) -> None:
+    """Analyse what the selection needs and hasn't had yet. Without the analysis extra, say so and go on."""
+    try:
+        from . import analyze as an
+    except ImportError:
+        console.print("[yellow]analysis extra not installed: reviewing with what is already analysed[/yellow]")
+        return
+    todo = an.pending(state.con, rows)
+    if todo:
+        console.print(f"analysing {len(todo)} photo(s) first")
+        with _progress() as prog:
+            task = prog.add_task("analysing", total=len(todo))
+            try:
+                stats = an.analyze_rows(state.con, state.cfg, todo, on_batch=lambda n: prog.advance(task, n))
+            except an.AnalyzeError as e:
+                fail(str(e))
+        for path, e in stats["errors"]:
+            err.print(f"[red]failed[/red] {path}: {e}")
+    if faces:
+        ids = {r["id"] for r in rows}
+        check = [r for r in an.face_candidates(state.con) if r["id"] in ids]
+        if check:
+            console.print(f"face-checking {len(check)} photo(s) with people in the background")
+            with _progress() as prog:
+                task = prog.add_task("face check", total=len(check))
+                try:
+                    an.check_faces(state.con, state.cfg, check, on_photo=lambda: prog.advance(task))
+                except an.AnalyzeError as e:
+                    fail(str(e))
+
+
 @app.command("manifest")
 def write_manifest(out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Folder for photos.json/albums.json")] = None):
     """Write photos.json and albums.json for the site."""
@@ -396,31 +558,24 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
     With --prune, objects under the image prefix that the new manifest doesn't reference are deleted after
     the upload, so the published manifest never points at a missing file.
     """
-    photos, albums_ = manifest.build(state.con, state.cfg)
-    errors = manifest.validate(photos, albums_)
-    if errors:
-        fail(f"manifest invalid ({errors[0]}); run `darkroom manifest` for details")
-    try:
-        objs = push_mod.plan(photos, albums_, state.cfg)
-    except push_mod.PushError as e:
-        fail(str(e))
     bucket = state.cfg["r2"]["bucket"]
     try:
         s3 = push_mod.client(state.cfg)
-        remote = push_mod.existing(s3, bucket, state.cfg["r2"]["prefix"] + "/")
     except push_mod.PushError as e:
         if yes:
             fail(str(e))
         console.print(f"[yellow]{e}[/yellow]\n(dry run without R2 access: counting every object as missing)")
-        s3, remote = None, {}
-    todo = push_mod.missing(objs, remote)
-    size = sum(o.size for o in todo)
-    old = push_mod.stale(objs, remote) if prune else []
-    console.print(f"{len(photos)} photos → {len(objs)} objects; {len(todo)} to upload ({human_bytes(size)}) "
-                  f"to r2://{bucket} ({state.cfg['r2']['cdn']})")
+        s3 = None
+    try:
+        prep = push_mod.prepare(state.con, state.cfg, s3, prune=prune)
+    except push_mod.PushError as e:
+        fail(str(e))
+    objs, todo, old, remote = prep.objs, prep.todo, prep.old, prep.remote
+    sm = prep.summary()
+    console.print(f"{sm['photos']} photos → {sm['objects']} objects; {sm['upload']} to upload "
+                  f"({human_bytes(sm['upload_bytes'])}) to r2://{bucket} ({state.cfg['r2']['cdn']})")
     if prune:
-        console.print(f"{len(old)} remote object(s) no longer used will be deleted "
-                      f"({human_bytes(sum(remote[k] for k in old))})")
+        console.print(f"{sm['delete']} remote object(s) no longer used will be deleted ({human_bytes(sm['delete_bytes'])})")
     if not yes:
         for o in todo[:8]:
             console.print(f"  {o.key}  [dim]{o.headers.get('ContentDisposition', '')}[/dim]")
@@ -431,18 +586,18 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
         console.print("dry run: pass --yes to upload" + (" and delete" if old else ""))
         return
     with _progress() as prog:
-        task = prog.add_task("uploading", total=len(todo))
+        up = prog.add_task("uploading", total=len(todo))
+        rm = prog.add_task("deleting old objects", total=len(old), visible=bool(old))
         try:
-            push_mod.upload(s3, bucket, todo, on_done=lambda o: prog.advance(task),
-                            jobs=jobs or state.cfg["r2"]["upload_jobs"])
+            push_mod.execute(state.con, state.cfg, s3, prep, jobs=jobs,
+                             on_upload=lambda o: prog.advance(up), on_delete=lambda k: prog.advance(rm, k))
+        except push_mod.PushError as e:
+            fail(str(e))
         except Exception as e:  # nothing past the failure is published: the manifest goes last
             fail(f"upload failed, manifest not updated: {e}")
-    stamp = db.now()
-    for p in photos:
-        state.con.execute("UPDATE photos SET pushed_hash = ?, pushed_at = ? WHERE public_id = ?",
-                          (p["base"].rsplit("/", 1)[-1], stamp, p["id"]))
-    state.con.commit()
-    console.print(f"uploaded {len(todo)} objects ({human_bytes(size)})")
+    console.print(f"uploaded {len(todo)} objects ({human_bytes(sm['upload_bytes'])})")
+    if old:
+        console.print(f"deleted {len(old)} old object(s)")
     if refresh_headers:
         downloads = sum(1 for o in objs if o.path is not None and o.key in remote
                         and o.headers.get("ContentDisposition", "inline") != "inline")
@@ -451,14 +606,6 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
             n = push_mod.refresh_headers(s3, bucket, objs, remote, jobs=jobs or state.cfg["r2"]["upload_jobs"],
                                          on_done=lambda k: prog.advance(task))
         console.print(f"download names fixed on {n} of {downloads} object(s)")
-    if old:
-        with _progress() as prog:
-            task = prog.add_task("deleting old objects", total=len(old))
-            try:
-                n = push_mod.delete(s3, bucket, old, on_done=lambda k: prog.advance(task, k))
-            except push_mod.PushError as e:
-                fail(str(e))
-        console.print(f"deleted {n} old object(s)")
 
 
 @app.command()

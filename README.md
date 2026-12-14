@@ -63,8 +63,9 @@ Eleventy…) can turn into pages.
 
 > [!NOTE]
 > **Status: alpha (0.1).** Working end to end on a real archive: scan, Lightroom import, analysis,
-> face check, staging, burst grouping, aesthetic score, preview gallery, pick, build, manifest and
-> push to R2. Coming next: editing titles, captions and focal points in the preview.
+> face check, staging, burst grouping, aesthetic score, preview gallery, review rounds (with
+> publishing from the review screen), pick, build, manifest and push to R2. Coming next: editing
+> titles, captions and focal points on the review screen.
 
 ## 🧭 How it works
 
@@ -267,6 +268,49 @@ from staging; publish through `build` and `push`.
 
 </details>
 
+#### 🗂️ Review rounds: one command from archive to decisions
+
+`review` does the whole loop in one go:
+1. Runs whatever analysis the selection still needs, including the face check for `--people hidden`.
+2. Selects the photos with a preset or the usual filters. By default only **undecided** photos are included, so each round is new work.
+3. Renders them with the publish pipeline and opens a review screen.
+
+Each round has a name and its own gallery, so starting a new one never replaces a screen someone is
+still working through. Decisions are saved as you make them.
+
+```bash
+darkroom review --preset animals                    # new round: undecided animal photos
+darkroom review --preset best --host 192.168.1.50   # serve to your LAN only
+darkroom review --round animals-2026-12-14          # re-open a round; decisions intact
+darkroom review --list                              # rounds with kept / skipped / undecided counts
+darkroom review --species owl --people hidden --round owls   # any filters work; name the round yourself
+```
+
+| Preset | Selects |
+|---|---|
+| `best` | no visible people, best frame of each burst, aesthetic score ≥ 6.0 |
+| `animals` | animals with no visible people, best frame of each burst |
+| `landscapes` | no people or animals, a landscape-type scene, best frame of each burst, score ≥ 5.8 |
+| `no-people` | anything with no visible people, best frame of each burst |
+
+Add your own under `[review.presets]` in the config (e.g. `sunsets = { scene = "sunset|sunrise", people = "hidden" }`).
+`--scene` accepts `a|b` for any of several scenes.
+
+A round renders every photo in full, so it is capped at `--max-photos` (300), keeping the best scores. On
+the screen, each photo lists **why it is there**: species, scenes, people verdict, score, burst keeper.
+Anything worth a second look gets an orange **check** badge, such as people with visible faces or faces that
+weren't checked.
+
+**Publishing from the screen** is off unless you start with `--allow-publish`. When it's on, the screen
+gets a **Publish my keeps…** button. The publish happens in two steps:
+1. **Check what would change.** This renders any picks not rendered yet, refuses if a picked photo has a
+   person as the subject, compares with the bucket and shows the counts. Nothing changes online.
+2. **Publish now**, behind a confirm. This uploads, sends the manifest last, and deletes objects that no
+   pick uses any more. That includes photos you skipped that were online.
+
+The summary can only be published once; if anything changes, check again. The R2 keys come from the
+environment, the same as `push`.
+
 #### 👀 Preview before you pick
 
 `preview` renders candidates with the exact publish pipeline (web sizes, wallpapers, scrubbed
@@ -294,8 +338,8 @@ darkroom preview --repeats && darkroom preview --no-build --host 192.168.1.50   
 ```
 
 > [!WARNING]
-> The preview server has no login. Keep it on `localhost` or a private network address; never expose it
-> to the internet.
+> The preview and review servers have no login. Keep them on `localhost` or a private network address;
+> never expose them to the internet. With `--allow-publish`, anyone who can reach the screen can publish.
 
 ### 5 · Build
 
@@ -488,9 +532,10 @@ An image URL is `<cdn>/<base>/w<width>.<format>`, which maps straight onto `<pic
 | Path | What |
 |---|---|
 | `~/.config/darkroom/darkroom.toml` | configuration (no secrets) |
-| `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings, layouts (`[paths] state`) |
+| `~/.local/share/darkroom/darkroom.db` | SQLite index: photos, picks, analysis, faces, embeddings, layouts, review rounds and marks (`[paths] state`) |
 | `~/.local/share/darkroom/out/` | rendered files, mirroring the bucket layout (`[paths] out`) |
 | `~/.local/share/darkroom/preview/` | private preview gallery (safe to delete) |
+| `~/.local/share/darkroom/review/<round>/` | review screens, one per round (safe to delete; `review --round` rebuilds) |
 | `~/.cache/huggingface`, `~/.cache/darkroom/models` | model weights |
 
 Picks and public ids live in the database, so back it up once you publish.
@@ -531,6 +576,7 @@ uv run pytest -q        # synthetic photos; needs libvips + exiftool, no GPU or 
 | `analyze.py` · `labels.py` | people, animals, species, scenes, faces |
 | `similar.py` · `aesthetic.py` · `sheet.py` | groups and keepers, aesthetic score, contact sheets |
 | `curate.py` · `stage.py` · `preview.py` | filters, pick rules, staging, preview gallery |
+| `review.py` | review rounds, presets, reasons and flags, publishing from the screen |
 | `render.py` | build and privacy scrubbing |
 | `manifest.py` · `push.py` | site contract, R2 upload |
 | `cli.py` | Typer commands |

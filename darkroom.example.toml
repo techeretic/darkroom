@@ -49,6 +49,14 @@ manifest_dir = "~/photos-site/src/data"   # where the site repo reads photos.jso
 # layout_min = 0.75        # ...and this alike as 32x32 greyscale (same composition)
 # keeper_sharp = 0.85      # keeper candidates: subject at least this sharp vs the sharpest
 
+[review]
+# dir = ""   # review screens, default <state>/review
+# Your own presets for `darkroom review --preset NAME` (filters: album, category, people, species, scene,
+# best_of_group, min_score, lr_pick, lr_rating, lr_collection, lr_keyword):
+# [review.presets]
+# sunsets = { scene = "sunset|sunrise", people = "hidden", best_of_group = true }
+# owls = { species = "owl", people = "hidden" }
+
 [analyze]
 # Optional; needs `uv sync --extra analyze` and an NVIDIA GPU (or device = "cpu", slow).
 # device = "cuda"

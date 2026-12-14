@@ -33,6 +33,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-024](#d-024) | Aerial shots of homes and streets are held back, like people | Accepted |
 | [D-025](#d-025) | Repeats are found by content *and* composition, and a person picks the keeper | Accepted |
 | [D-026](#d-026) | Captions live in the database and the manifest; the site shows them first in its viewer | Accepted |
+| [D-027](#d-027) | Reviews are named rounds in the database; publishing from the screen is opt-in and two-step | Accepted |
 
 ---
 
@@ -245,3 +246,15 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 **Why:** A photo's story is what visitors remember, so it should come before the technical details. Keeping captions in darkroom means the site stays a pure reader of the manifest.
 
 **Alternatives:** Keeping captions in the site repo would split photo data across two places. Putting them only on the photo page would leave them out of the viewer, which is how most people browse.
+
+### D-027
+**Decision:** `darkroom review` turns review into one command. It runs any missing analysis, selects photos (a preset or filters, undecided only by default), renders them and serves a screen. Each round is a named row in the database with its own photos and gallery folder, so starting a new round never replaces a screen that's still open. Keep and skip set `photos.status` as before, and each mark is also logged in `marks`. Publishing from the screen only appears with `--allow-publish`. It takes two steps: a dry run (render picks, refuse people-as-subject, compare with the bucket), then a confirmed run that has to use the dry run's single-use token. `push` and the screen share one code path (`push.prepare` / `push.execute`), with the manifest sent last. A round is capped at 300 photos (best scores first) because each photo is rendered in full.
+
+**Why:** Each review round used to need hand-written selection scripts and a separately managed server. Once, a new round's gallery replaced one that was halfway through review. Rounds make that impossible, and they record what each round was for. The reasons and flags on each photo make detector mistakes visible before anything is picked.
+
+**Alternatives:**
+- One shared gallery folder, as before: rounds overwrite each other.
+- Publishing straight from a keep: no chance to see deletions first.
+- Publishing from the CLI only: it works, but it splits a review across two tools.
+- No cap: one test selection matched 1,555 photos, which would have been about 57 GB of renders.
+

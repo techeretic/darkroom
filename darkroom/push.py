@@ -167,3 +167,48 @@ def upload(s3, bucket: str, objs: list[Obj], on_done=None, jobs: int = 8) -> int
         if on_done:
             on_done(o)
     return sent
+
+
+@dataclass
+class Prepared:
+    """Everything a publish would do, worked out without changing anything."""
+
+    photos: list[dict]
+    objs: list[Obj]
+    todo: list[Obj]
+    old: list[str]
+    remote: dict[str, int]
+
+    def summary(self) -> dict:
+        return {"photos": len(self.photos), "objects": len(self.objs), "upload": len(self.todo),
+                "upload_images": sum(1 for o in self.todo if not o.key.startswith("manifest/")),
+                "upload_bytes": sum(o.size for o in self.todo), "delete": len(self.old),
+                "delete_bytes": sum(self.remote.get(k, 0) for k in self.old)}
+
+
+def prepare(con, cfg, s3, prune: bool = False) -> Prepared:
+    """Plan a publish of the current picks against what the bucket holds. Raises PushError."""
+    from . import manifest
+
+    photos, albums = manifest.build(con, cfg)
+    errors = manifest.validate(photos, albums)
+    if errors:
+        raise PushError(f"manifest invalid ({errors[0]}); run `darkroom manifest` for details")
+    objs = plan(photos, albums, cfg)
+    remote = existing(s3, cfg["r2"]["bucket"], cfg["r2"]["prefix"] + "/") if s3 is not None else {}
+    return Prepared(photos, objs, missing(objs, remote), stale(objs, remote) if prune else [], remote)
+
+
+def execute(con, cfg, s3, prep: Prepared, jobs: int | None = None, on_upload=None, on_delete=None) -> dict:
+    """Upload what `prep` found missing (manifest last), record it, then delete the stale objects."""
+    from . import db
+
+    bucket = cfg["r2"]["bucket"]
+    upload(s3, bucket, prep.todo, on_done=on_upload, jobs=jobs or cfg["r2"]["upload_jobs"])
+    stamp = db.now()
+    for p in prep.photos:
+        con.execute("UPDATE photos SET pushed_hash = ?, pushed_at = ? WHERE public_id = ?",
+                    (p["base"].rsplit("/", 1)[-1], stamp, p["id"]))
+    con.commit()
+    deleted = delete(s3, bucket, prep.old, on_done=on_delete) if prep.old else 0
+    return {"uploaded": len(prep.todo), "deleted": deleted}

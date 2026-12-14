@@ -77,6 +77,10 @@ DEFAULTS: dict = {
         "repeat_sim": 0.88,  # repeats (preview --repeats): same scene shot again, minutes or days apart...
         "repeat_layout": 0.60,  # ...and a similar composition; looser than burst / near-dup, for human review
     },
+    "review": {
+        "dir": "",  # review screens; default <state>/review
+        "presets": {},  # extra presets, e.g. { sunsets = { scene = "sunset", people = "hidden" } }
+    },
     "analyze": {
         "device": "cuda",
         "max_vram_gb": 4.0,  # hard cap; the GPU is shared with other services
@@ -104,7 +108,7 @@ DEFAULTS: dict = {
 
 # Tables whose keys are user data rather than settings.
 _REPLACE = {"overrides", "wallpapers"}
-_UPDATE = {"camera_names", "species_extra"}
+_UPDATE = {"camera_names", "species_extra", "presets"}
 
 SEARCH = [
     Path("darkroom.toml"),
