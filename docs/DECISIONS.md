@@ -34,6 +34,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-025](#d-025) | Repeats are found by content *and* composition, and a person picks the keeper | Accepted |
 | [D-026](#d-026) | Captions live in the database and the manifest; the site shows them first in its viewer | Accepted |
 | [D-027](#d-027) | Reviews are named rounds in the database; publishing from the screen is opt-in and two-step | Accepted |
+| [D-028](#d-028) | The site's home page mixes story cards into the masonry and shows captions on hover | Accepted |
 
 ---
 
@@ -257,4 +258,15 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 - Publishing straight from a keep: no chance to see deletions first.
 - Publishing from the CLI only: it works, but it splits a review across two tools.
 - No cap: one test selection matched 1,555 photos, which would have been about 57 GB of renders.
+
+### D-028
+**Decision:** The site's home page is a masonry grid that shows each photo's caption on hover, with full-width story cards between runs of tiles.
+- **Story cards:** a wide photo with a longer caption.
+- **Order:** the order is still shuffled per visit, or sorted by date. When sorted, each card sits where its date falls.
+- **Viewer:** it follows the on-screen order.
+- **What darkroom provides:** nothing new. The manifest's `caption`, `taken`, `width` and `height` are all a site needs for this.
+
+**Why:** Captions make photos tell a story. Cards give a few of them room, and hover makes the rest readable without opening each photo.
+
+**Alternatives:** Captions under every tile (a taller grid), one featured photo at the top, a one-per-row journal, or captions only in the viewer.
 
