@@ -32,6 +32,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-023](#d-023) | Album titles may hide places; renamed titles fix download names in place | Accepted |
 | [D-024](#d-024) | Aerial shots of homes and streets are held back, like people | Accepted |
 | [D-025](#d-025) | Repeats are found by content *and* composition, and a person picks the keeper | Accepted |
+| [D-026](#d-026) | Captions live in the database and the manifest; the site shows them first in its viewer | Accepted |
 
 ---
 
@@ -237,3 +238,10 @@ linkage). The rule only proposes groups; the owner keeps one or more per group i
 gallery and nothing is rejected automatically.
 *Alternatives:* CLIP alone at a higher threshold (misses recompositions, pairs different shots),
 auto-rejecting all but the suggested keeper (too often both frames are worth keeping).
+
+### D-026
+**Decision:** Captions are stored in `photos.caption`; `darkroom annotate --caption` and direct DB writes both work. They go out in `photos.json` as `caption`, and a caption set in darkroom takes priority over one imported from Lightroom. The site's full-screen viewer shows the caption first, then the photo details (album, date, camera settings, size, downloads).
+
+**Why:** A photo's story is what visitors remember, so it should come before the technical details. Keeping captions in darkroom means the site stays a pure reader of the manifest.
+
+**Alternatives:** Keeping captions in the site repo would split photo data across two places. Putting them only on the photo page would leave them out of the viewer, which is how most people browse.
