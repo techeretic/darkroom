@@ -81,6 +81,18 @@ DEFAULTS: dict = {
         "dir": "",  # review screens; default <state>/review
         "presets": {},  # extra presets, e.g. { sunsets = { scene = "sunset", people = "hidden" } }
     },
+    "captions": {
+        "backend": "openai",  # openai (any OpenAI-compatible endpoint with image input); or use export / import
+        "url": "",  # e.g. http://127.0.0.1:8000/v1 for a local server, or a hosted API base URL
+        "model": "",
+        "api_key_env": "DARKROOM_CAPTION_API_KEY",  # read from the environment, never from this file
+        "style": "",  # optional voice / style guide (Markdown), added after the built-in rules
+        "banned": [],  # extra phrases that fail lint
+        "max_chars": 320,
+        "image_width": 1024,  # long side of the metadata-free JPEG sent to the backend
+        "temperature": 0.7,
+        "timeout_s": 120,
+    },
     "analyze": {
         "device": "cuda",
         "max_vram_gb": 4.0,  # hard cap; the GPU is shared with other services

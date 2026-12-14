@@ -425,9 +425,9 @@ def review(
         console.print(f"re-opening round [bold]{name}[/bold]: {len(rows)} photos")
     else:
         if preset:
-            if preset not in known:
+            if preset not in known and preset != "captions":
                 fail(f"unknown preset {preset!r}; choose from {', '.join(known)}")
-            filters = {**known[preset], **filters}
+            filters = {**known.get(preset, {}), **filters}
         if not (filters or patterns):
             fail("say what to review: --preset NAME, filters such as --category animals, or a round with --round")
         name = rv.slug(round_name or f"{preset or 'review'}-{db.now()[:10]}")
@@ -953,3 +953,217 @@ def stage(
 
 if __name__ == "__main__":
     app()
+
+
+# --- captions ----------------------------------------------------------------------------------------
+
+captions_app = typer.Typer(no_args_is_help=True, help="Draft captions, review them, and publish only approved ones.")
+app.add_typer(captions_app, name="captions")
+
+
+def _caption_rows(patterns, album, status, include_captioned: bool):
+    rows = _selection(patterns, album, status=status, require_filter=False)
+    if not include_captioned:
+        rows = [r for r in rows if not (r["caption"] or "").strip()]
+    return rows
+
+
+def _ids(con, keys: list[str]) -> list[int]:
+    out = []
+    for k in keys:
+        row = con.execute("SELECT id FROM photos WHERE public_id = ? OR CAST(id AS TEXT) = ?", (k, k)).fetchone()
+        if row is None:
+            fail(f"unknown photo {k!r}")
+        out.append(row["id"])
+    return out
+
+
+@captions_app.command("draft")
+def captions_draft(
+    patterns: PatternsArg = None, album: AlbumOpt = None,
+    status: Annotated[str, typer.Option("--status", "-s", help="new | picked | rejected")] = "picked",
+    include_captioned: Annotated[bool, typer.Option("--include-captioned", help="Also draft for photos that already "
+                                                    "have a caption (it stays live until you approve the draft)")] = False,
+    redraft: Annotated[bool, typer.Option("--redraft", help="Replace existing drafts (never approved ones)")] = False,
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 50,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show the facts and rules, call nothing")] = False,
+):
+    """Draft captions with the [captions] backend. Drafts are stored, never published, until approved.
+
+    \b
+    darkroom captions draft --album 2024-yosemite
+    darkroom captions review          # then approve on the review screen
+    """
+    from . import captions as cap
+
+    con, cfg = state.con, state.cfg
+    rows = _caption_rows(patterns, album, status, include_captioned)
+    have = cap.drafts(con)
+    rows = [r for r in rows if r["id"] not in have or (redraft and have[r["id"]]["status"] != "approved")][:limit]
+    if not rows:
+        fail("nothing to caption (photos with a caption or a draft are skipped; see --include-captioned, --redraft)")
+    try:
+        rule_text = cap.rules(cfg)
+    except cap.CaptionError as e:
+        fail(str(e))
+    found = curate.analysis_by_photo(con)
+    if dry_run:
+        console.print(rule_text)
+        for r in rows[:5]:
+            console.print(r["path"], cap.facts(r, cfg, found.get(r["id"])))
+        console.print(f"would draft {len(rows)} caption(s) with {cfg['captions']['backend']}")
+        return
+    if cfg["captions"]["backend"] != "openai":
+        fail("the only built-in backend is openai; or use `darkroom captions export` and `import`")
+    ok = bad = 0
+    with _progress() as prog:
+        task = prog.add_task("drafting", total=len(rows))
+        for r in rows:
+            try:
+                text = cap.openai_draft(cfg, r, cap.facts(r, cfg, found.get(r["id"])), rule_text)
+                cap.save(con, cfg, r["id"], text, "openai:" + cfg["captions"]["model"], replace=redraft)
+                ok += 1
+            except cap.CaptionError as e:
+                bad += 1
+                err.print(f"[red]failed[/red] {r['path']}: {e}")
+                if bad >= 3 and ok == 0:
+                    fail("the backend failed three times in a row; stopping")
+            prog.advance(task)
+    flagged = sum(1 for d in cap.drafts(con, "draft").values() if json.loads(d["lint"] or "[]"))
+    console.print(f"drafted {ok} caption(s)" + (f", {bad} failed" if bad else "")
+                  + (f"; {flagged} draft(s) need a look (darkroom captions lint)" if flagged else ""))
+
+
+@captions_app.command("export")
+def captions_export(
+    out: Annotated[Path, typer.Argument(help="Folder for the prompt pack")],
+    patterns: PatternsArg = None, album: AlbumOpt = None,
+    status: Annotated[str, typer.Option("--status", "-s")] = "picked",
+    include_captioned: Annotated[bool, typer.Option("--include-captioned")] = False,
+):
+    """Write a prompt pack (small metadata-free images, facts, rules) to caption elsewhere."""
+    from . import captions as cap
+
+    rows = _caption_rows(patterns, album, status, include_captioned)
+    if not rows:
+        fail("nothing to export")
+    try:
+        n = cap.export_pack(state.cfg, rows, curate.analysis_by_photo(state.con), out)
+    except cap.CaptionError as e:
+        fail(str(e))
+    console.print(f"wrote {n} photo(s) to {out}; fill in \"caption\" in photos.jsonl, then: darkroom captions import "
+                  f"{out / 'photos.jsonl'}")
+
+
+@captions_app.command("import")
+def captions_import(
+    path: Annotated[Path, typer.Argument(help='JSONL of {"id": ..., "caption": ...} (photo id or public id)')],
+    replace: Annotated[bool, typer.Option("--replace", help="Replace existing drafts (never approved ones)")] = False,
+):
+    """Read captions written elsewhere in as drafts."""
+    from . import captions as cap
+
+    con, cfg = state.con, state.cfg
+    try:
+        items = cap.read_import(con, path)
+    except (cap.CaptionError, OSError) as e:
+        fail(str(e))
+    saved = sum(cap.save(con, cfg, pid, text, f"import:{path.name}", replace=replace) for pid, text in items)
+    console.print(f"imported {saved} draft(s)" + (f", kept {len(items) - saved} existing (use --replace)"
+                                                    if saved < len(items) else ""))
+
+
+@captions_app.command("list")
+def captions_list(status: Annotated[Optional[str], typer.Option("--status", "-s", help="draft | approved | rejected")] = "draft",
+                  limit: Annotated[int, typer.Option("--limit", "-n")] = 50):
+    """List caption drafts with any lint problems."""
+    from . import captions as cap
+
+    con = state.con
+    rows = cap.drafts(con, status)
+    t = Table("id", "photo", "status", "caption", "lint")
+    for pid, d in list(rows.items())[:limit]:
+        p = con.execute("SELECT public_id, path FROM photos WHERE id = ?", (pid,)).fetchone()
+        t.add_row(str(pid), p["public_id"] or Path(p["path"]).name, d["status"], d["text"],
+                  ", ".join(json.loads(d["lint"] or "[]")))
+    console.print(t)
+    if len(rows) > limit:
+        console.print(f"… {len(rows) - limit} more (use --limit)")
+
+
+@captions_app.command("lint")
+def captions_lint():
+    """Re-check every open draft against the rules (after changing [captions] banned, for example)."""
+    from . import captions as cap
+
+    con, cfg = state.con, state.cfg
+    bad = 0
+    for pid, d in cap.drafts(con, "draft").items():
+        problems = cap.lint(d["text"], cfg)
+        con.execute("UPDATE caption_drafts SET lint = ? WHERE photo_id = ?", (json.dumps(problems), pid))
+        if problems:
+            bad += 1
+            console.print(f"{pid}: {', '.join(problems)}  [dim]{d['text']}[/dim]")
+    con.commit()
+    console.print(f"{bad} draft(s) need a look")
+
+
+@captions_app.command("approve")
+def captions_approve(
+    photos: Annotated[Optional[list[str]], typer.Argument(help="Photo ids or public ids")] = None,
+    all_clean: Annotated[bool, typer.Option("--all-clean", help="Approve every open draft that passes lint")] = False,
+    force: Annotated[bool, typer.Option("--force", help="Approve even if lint finds problems")] = False,
+):
+    """Make drafts the published captions (they go live on the next push)."""
+    from . import captions as cap
+
+    con, cfg = state.con, state.cfg
+    if all_clean:
+        ids = [pid for pid, d in cap.drafts(con, "draft").items() if not cap.lint(d["text"], cfg)]
+    elif photos:
+        ids = _ids(con, photos)
+    else:
+        fail("name photos, or use --all-clean")
+    done = 0
+    for pid in ids:
+        try:
+            cap.approve(con, cfg, pid, force=force)
+            done += 1
+        except cap.CaptionError as e:
+            err.print(f"[yellow]skipped[/yellow] {e}")
+    console.print(f"approved {done} caption(s); publish them with: darkroom push --yes")
+
+
+@captions_app.command("reject")
+def captions_reject(photos: Annotated[list[str], typer.Argument(help="Photo ids or public ids")]):
+    """Drop drafts. Published captions stay as they are."""
+    from . import captions as cap
+
+    con = state.con
+    for pid in _ids(con, photos):
+        try:
+            cap.reject(con, pid)
+        except cap.CaptionError as e:
+            err.print(f"[yellow]skipped[/yellow] {e}")
+    console.print("done")
+
+
+@captions_app.command("review")
+def captions_review(
+    round_name: Annotated[Optional[str], typer.Option("--round", "-r")] = None,
+    host: Annotated[str, typer.Option(help="Address to listen on; keep it private")] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 8790,
+    jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
+):
+    """Open the review screen on every photo with an open caption draft, to edit and approve them."""
+    from . import captions as cap
+
+    open_ids = list(cap.drafts(state.con, "draft"))
+    if not open_ids:
+        fail("no open caption drafts (darkroom captions draft, or import some)")
+    keys = [r["public_id"] or str(r["id"]) for r in state.con.execute(
+        f"SELECT id, public_id FROM photos WHERE id IN ({','.join('?' * len(open_ids))})", open_ids)]
+    review(patterns=keys, preset="captions", round_name=round_name or f"captions-{db.now()[:10]}",
+           album=None, category=None, people=None, species=None, scene=None, best_of_group=False, min_score=None,
+           include_decided=True, allow_people=True, no_analyze=True, serve=True, allow_publish=False, list_=False,
+           max_photos=max(300, len(keys)), jobs=jobs, host=host, port=port)

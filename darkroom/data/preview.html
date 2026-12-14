@@ -76,6 +76,17 @@
   #why { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
   #why span { padding: 2px 8px; border-radius: 99px; background: #1d1d22; color: var(--dim); border: 1px solid var(--line); }
   #why span.w { background: #3a2500; color: #ffcf8a; border-color: #6b4500; }
+  #cap { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; max-width: 980px; }
+  #cap .ch { font-size: 12px; color: var(--dim); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #cap .ch b { color: var(--fg); font-weight: 600; }
+  #cap .st { padding: 1px 7px; border-radius: 99px; background: #1d1d22; border: 1px solid var(--line); }
+  #cap .st.draft { background: #13304a; color: #9fd0ff; border-color: #22507a; }
+  #cap .st.approved { background: #10351f; color: #9ff0b8; border-color: #1f6b3a; }
+  #cap .lint { padding: 1px 7px; border-radius: 99px; background: #3a2500; color: #ffcf8a; border: 1px solid #6b4500; }
+  #cap textarea { width: 100%; min-height: 52px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.4;
+    color: var(--fg); background: #141418; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  #cap .ca { display: flex; gap: 6px; flex-wrap: wrap; }
+  #cap .live { font-size: 12px; color: var(--dim); }
   .round { color: var(--dim); font-size: 12px; }
   .round b { color: var(--fg); font-weight: 600; }
   #pubBtn { margin-left: 4px; background: linear-gradient(90deg,#ff4d6d,#ff9a5a); color: #1a0508; border: 0; border-radius: 8px;
@@ -202,7 +213,34 @@ function bar() {
       <button onclick="full()">Full size (F)</button>${walls}
       <a href="${p.base}/${p.original.file}" download>original ${mb} MB</a>
       <button onclick="closeView()">Close</button></span>
+    ${capBox(p)}
     ${(p.why || p.flags) ? `<div id="why">${(p.flags || []).map(f => `<span class="w">⚠ ${esc(f)}</span>`).join("")}${(p.why || []).map(w => `<span>${esc(w)}</span>`).join("")}</div>` : ""}`;
+}
+let served = false;
+function capBox(p) {
+  if (!served && !p.draft && !p.caption) return "";
+  const d = p.draft, text = d ? d.text : (p.caption || "");
+  const st = d ? d.status : (p.caption ? "live" : "none");
+  const lint = d && d.status === "draft" ? (d.lint || []).map(l => `<span class="lint">⚠ ${esc(l)}</span>`).join("") : "";
+  const live = d && p.caption && p.caption !== d.text ? `<div class="live">Live now: ${esc(p.caption)}</div>` : "";
+  const btns = served ? `<div class="ca"><button onclick="capAct('save')">Save draft</button>
+      <button class="k" onclick="capAct('approve')">Approve caption</button>
+      ${d && d.status === "draft" ? `<button class="x" onclick="capAct('reject')">Reject draft</button>` : ""}</div>` : "";
+  return `<div id="cap"><div class="ch"><b>Caption</b><span class="st ${st}">${st === "none" ? "no caption" : st}</span>${lint}</div>
+    <textarea id="capText" placeholder="Write a caption">${esc(text)}</textarea>${live}${btns}</div>`;
+}
+async function capAct(action) {
+  const p = shown[cur]; if (!p) return;
+  const text = $("#capText").value;
+  const body = { id: p.id, action };
+  if (action !== "reject") body.text = text;
+  const r = await fetch("api/caption", { method: "POST", headers: { "Content-Type": "application/json", "X-Darkroom": "1" },
+    body: JSON.stringify(body) });
+  const res = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(res.error || `failed (${r.status})`); return; }
+  p.caption = res.caption; if (res.draft) p.draft = res.draft; else delete p.draft;
+  toast(action === "approve" ? "Approved: live on the next publish" : action === "reject" ? "Draft rejected" : "Draft saved");
+  if (action === "approve" && meta && meta.preset === "captions" && cur + 1 < shown.length) open(cur + 1); else bar();
 }
 function full() { const p = shown[cur]; $("#big").srcset = ""; $("#big").src = `${p.base}/${p.original.file}`; toast("loading full size…"); }
 function closeView() { $("#view").classList.remove("open"); cur = -1; render(); }
@@ -266,6 +304,7 @@ async function keepOnly(g, keepId) {
 
 document.addEventListener("keydown", e => {
   if (cur < 0) return;
+  if (e.target.closest && e.target.closest("textarea, input")) { if (e.key === "Escape") e.target.blur(); return; }
   const k = e.key.toLowerCase();
   if (k === "arrowright") open(cur + 1);
   else if (k === "arrowleft") open(cur - 1);
@@ -372,6 +411,9 @@ let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(ren
   try {  // live statuses when served by `darkroom preview --serve`
     const st = await (await fetch("api/status", { cache: "no-store" })).json();
     for (const p of photos) if (st[p.id]) p.status = st[p.id];
+    served = true;
+    const cs = await (await fetch("api/captions", { cache: "no-store" })).json();
+    for (const p of photos) if (cs[p.id]) { p.caption = cs[p.id].caption; if (cs[p.id].draft) p.draft = cs[p.id].draft; else delete p.draft; }
   } catch (e) { document.querySelectorAll(".help").forEach(h => h.textContent = "read-only (open with darkroom preview --serve to keep / skip)"); }
   render();
 })();

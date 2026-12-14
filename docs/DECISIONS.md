@@ -35,6 +35,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-026](#d-026) | Captions live in the database and the manifest; the site shows them first in its viewer | Accepted |
 | [D-027](#d-027) | Reviews are named rounds in the database; publishing from the screen is opt-in and two-step | Accepted |
 | [D-028](#d-028) | The site's home page mixes story cards into the masonry and shows captions on hover | Accepted |
+| [D-029](#d-029) | Captions are drafted, linted and approved before they publish | Accepted |
 
 ---
 
@@ -270,6 +271,17 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 
 **Alternatives:** Captions under every tile (a taller grid), one featured photo at the top, a one-per-row journal, or captions only in the viewer.
 
+
+### D-029
+**Decision:** darkroom drafts captions but never publishes them on its own. Drafts live in their own table; only **approve** (on the review screen or `darkroom captions approve`) copies one into the photo's caption, which goes out on the next push.
+- **Backends:** any OpenAI-compatible endpoint with image input, configured by URL, with the key from the environment. Or an export / import prompt pack, so captions can be written anywhere.
+- **What leaves the machine:** a small JPEG with all metadata stripped, plus facts from the photo itself. Never the original.
+- **Rules:** first person, grounded in the facts, no invented memories, no references to other photos, no home hints. Plus the photographer's own style guide if given.
+- **Lint:** em dashes, stock phrases, back-references and length. A failing draft can't be approved without `--force`.
+
+**Why:** Hand-written caption rounds worked, but they took three passes to sound like the photographer. A draft → lint → human approval loop keeps the speed of drafting without letting a generated line go live unread.
+
+**Alternatives:** Writing captions straight into the manifest (no review); one built-in model (ties a public tool to specific hardware); captions in a separate file next to the site (splits the source of truth).
 
 ### D-015 / D-024 addendum (2026-12-14): owner overrides
 A held photo can still be published when the owner, after seeing why it was held, explicitly keeps it. Holds are advice, not vetoes. The override is recorded with the round's marks.

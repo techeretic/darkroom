@@ -66,3 +66,13 @@ manifest_dir = "~/photos-site/src/data"   # where the site repo reads photos.jso
 # min_face_px = 32           # faces smaller than this in the original are not recognisable
 # species_extra = { "Steller's sea eagle" = "bird" }
 # scenes_extra = ["northern lights"]
+
+[captions]
+# Drafts come from any OpenAI-compatible endpoint with image input; the key is read from the environment.
+# backend = "openai"
+# url = "http://127.0.0.1:8000/v1"
+# model = "your-vision-model"
+# api_key_env = "DARKROOM_CAPTION_API_KEY"
+# style = "style.md"            # your voice guide, added after the built-in rules
+# banned = ["golden hour"]      # extra phrases that fail lint
+# max_chars = 320

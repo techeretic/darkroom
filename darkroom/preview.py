@@ -15,7 +15,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from . import aesthetic, curate, db, render
+from . import aesthetic, captions, curate, db, render
 
 STATUSES = ("picked", "rejected", "new")
 _DATA = "preview.json"
@@ -48,6 +48,13 @@ def _entry(row: sqlite3.Row, a: sqlite3.Row | None, b: dict, score: float | None
         "lqip": b["lqip"],
         "color": b["color"],
     }
+
+
+def _caption(row: sqlite3.Row, d: sqlite3.Row | None) -> dict:
+    out = {"caption": (row["caption"] or row["src_caption"] or "").strip() or None}
+    if d is not None and d["status"] != "rejected":
+        out["draft"] = {"text": d["text"], "status": d["status"], "lint": json.loads(d["lint"] or "[]")}
+    return out
 
 
 def _reuse_publish_render(cfg, r, out: Path) -> None:
@@ -89,6 +96,7 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
         except Exception as e:  # one bad file must not stop the batch
             return r, None, e
 
+    drafts = captions.drafts(con)
     entries, errors = [], []
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for fut in as_completed([pool.submit(work, r) for r in rows]):
@@ -97,7 +105,7 @@ def build(con: sqlite3.Connection, cfg, rows: list[sqlite3.Row], out: Path, jobs
                 errors.append((r["path"], str(e)))
             else:
                 entries.append({**_entry(r, found.get(r["id"]), b, scores.get(r["id"])),
-                                **((extra or {}).get(r["id"]) or {})})
+                                **_caption(r, drafts.get(r["id"])), **((extra or {}).get(r["id"]) or {})})
             if on_done:
                 on_done()
     entries.sort(key=lambda p: (-(p["score"] or 0), p["id"]))
@@ -120,6 +128,7 @@ class _Handler(SimpleHTTPRequestHandler):
 
     db_path: Path
     ids: frozenset[int]
+    cfg = None
     round: str | None = None
     publisher = None  # review.Publisher when publishing from the screen is allowed
     lock = threading.Lock()
@@ -151,6 +160,14 @@ class _Handler(SimpleHTTPRequestHandler):
             finally:
                 con.close()
             return self._json(200, {str(r["id"]): r["status"] for r in rows if r["id"] in self.ids})
+        if self.path == "/api/captions":
+            con = db.connect(self.db_path)
+            try:
+                rows = {r["id"]: r for r in con.execute("SELECT id, caption, src_caption FROM photos")}
+                ds = captions.drafts(con, ids=self.ids)
+            finally:
+                con.close()
+            return self._json(200, {str(i): _caption(rows[i], ds.get(i)) for i in self.ids if i in rows})
         if self.path == "/api/publish":
             if self.publisher is None:
                 return self._json(404, {"error": "publishing is off; start with --allow-publish"})
@@ -164,7 +181,7 @@ class _Handler(SimpleHTTPRequestHandler):
             return None
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(min(n, 1024)))
+            body = json.loads(self.rfile.read(min(n, 8192)))
             if not isinstance(body, dict):
                 raise TypeError
             return body
@@ -190,9 +207,46 @@ class _Handler(SimpleHTTPRequestHandler):
         except ReviewError as e:
             return self._json(409, {"error": str(e)})
 
+    def _caption_post(self):
+        body = self._body()
+        if body is None:
+            return
+        try:
+            pid, action = int(body["id"]), body["action"]
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"error": "bad request"})
+        text = body.get("text")
+        if pid not in self.ids or action not in ("save", "approve", "reject") or \
+                (text is not None and (not isinstance(text, str) or len(text) > 2000)):
+            return self._json(400, {"error": "unknown photo, action or text"})
+        if self.publisher is not None and self.publisher.busy():
+            return self._json(409, {"error": "publishing is running; wait for it to finish"})
+        cfg = self.cfg
+        with self.lock:
+            con = db.connect(self.db_path)
+            try:
+                if action == "save":
+                    if not (text or "").strip():
+                        return self._json(400, {"error": "empty caption"})
+                    captions.edit(con, cfg, pid, text)
+                elif action == "approve":
+                    captions.approve(con, cfg, pid, text=text if text is not None else None,
+                                     force=body.get("force") is True)
+                else:
+                    captions.reject(con, pid)
+                row = con.execute("SELECT id, caption, src_caption FROM photos WHERE id = ?", (pid,)).fetchone()
+                d = captions.drafts(con, ids=[pid]).get(pid)
+            except captions.CaptionError as e:
+                return self._json(409, {"error": str(e)})
+            finally:
+                con.close()
+        return self._json(200, {"id": pid, **_caption(row, d)})
+
     def do_POST(self):
         if self.path == "/api/publish":
             return self._publish()
+        if self.path == "/api/caption":
+            return self._caption_post()
         if self.path != "/api/mark":
             return self._json(404, {"error": "not found"})
         body = self._body()
@@ -230,6 +284,6 @@ def make_server(cfg, out: Path, host: str, port: int, round_name: str | None = N
     if not data.is_file():
         raise FileNotFoundError(f"no gallery in {out}; run `darkroom preview` with filters first")
     ids = frozenset(p["id"] for p in json.loads(data.read_text())["photos"])
-    handler = type("Handler", (_Handler,), {"db_path": cfg.db_path, "ids": ids, "round": round_name,
+    handler = type("Handler", (_Handler,), {"db_path": cfg.db_path, "ids": ids, "round": round_name, "cfg": cfg,
                                             "publisher": publisher})
     return ThreadingHTTPServer((host, port), partial(handler, directory=str(out)))

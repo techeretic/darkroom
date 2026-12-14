@@ -1,0 +1,126 @@
+"""Caption drafts: lint, the draft -> approve flow, never overwriting, import / export, a fake backend, the screen."""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+
+import pytest
+
+from darkroom import captions, preview, review
+from test_review import _call, setup  # noqa: F401  (fixture)
+
+
+def test_lint_catches_generated_tells(setup):
+    cfg, _ = setup
+    assert captions.lint("A gull on its rock at 400mm, ISO 6400 because the light was going.", cfg) == []
+    assert "em dash" in captions.lint("The gull — unbothered.", cfg)
+    assert any(p.startswith("phrase") for p in captions.lint("A breathtaking view.", cfg))
+    assert any(p.startswith("refers to another photo") for p in captions.lint("The same bird again.", cfg))
+    cfg["captions"]["banned"] = ["golden hour"]
+    assert any("golden hour" in p for p in captions.lint("Golden hour on the hills.", cfg))
+    cfg["captions"]["max_chars"] = 10
+    assert any(p.startswith("too long") for p in captions.lint("Eleven chars", cfg))
+
+
+def test_facts_drop_impossible_apertures(setup):
+    cfg, con = setup
+    con.execute("UPDATE photos SET make='SONY', model='ILCE-1', lens='FE 14mm F1.8 GM', focal=14, fnumber=2048, "
+                "exposure=8, iso=250 WHERE id = 1")
+    row = con.execute("SELECT * FROM photos WHERE id = 1").fetchone()
+    f = captions.facts(row, cfg)
+    assert f["camera"] == "Sony α1" and f["shutter"] == "8s" and f["focal_mm"] == 14 and "aperture" not in f
+
+
+def test_drafts_never_overwrite_and_only_approve_publishes(setup):
+    cfg, con = setup
+    con.execute("UPDATE photos SET caption = 'Mine.' WHERE id = 1")
+    assert captions.save(con, cfg, 1, "A draft.", "test")
+    caption = lambda: con.execute("SELECT caption FROM photos WHERE id = 1").fetchone()[0]  # noqa: E731
+    assert caption() == "Mine."  # a draft never touches the live caption
+    assert not captions.save(con, cfg, 1, "Another.", "test")  # existing draft kept without replace
+    assert captions.save(con, cfg, 1, "Another.", "test", replace=True)
+    assert captions.approve(con, cfg, 1) == "Another." and caption() == "Another."
+    assert not captions.save(con, cfg, 1, "Over it.", "test", replace=True)  # approved is never replaced
+    captions.save(con, cfg, 2, "A breathtaking sunset.", "test")
+    with pytest.raises(captions.CaptionError):
+        captions.approve(con, cfg, 2)  # fails lint
+    captions.approve(con, cfg, 2, text="The sun going down over the lake.")
+    captions.save(con, cfg, 3, "Draft three.", "test")
+    captions.reject(con, 3)
+    assert con.execute("SELECT caption FROM photos WHERE id = 3").fetchone()[0] is None
+    assert captions.drafts(con, "rejected").keys() == {3}
+
+
+def test_export_and_import(setup, tmp_path):
+    cfg, con = setup
+    rows = con.execute("SELECT * FROM photos WHERE id IN (1, 2)").fetchall()
+    assert captions.export_pack(cfg, rows, {}, tmp_path / "pack") == 2
+    lines = [json.loads(x) for x in (tmp_path / "pack" / "photos.jsonl").read_text().splitlines()]
+    assert {x["id"] for x in lines} == {1, 2} and (tmp_path / "pack" / "images" / "1.jpg").is_file()
+    import pyvips
+
+    im = pyvips.Image.new_from_file(str(tmp_path / "pack" / "images" / "1.jpg"))
+    assert "exif-data" not in im.get_fields()  # metadata stripped
+    con.execute("UPDATE photos SET public_id = 'abc123' WHERE id = 2")
+    f = tmp_path / "in.jsonl"
+    f.write_text('{"id": 1, "caption": "One."}\n{"id": "abc123", "caption": "Two."}\n{"id": 3, "caption": ""}\n')
+    assert captions.read_import(con, f) == [(1, "One."), (2, "Two.")]
+    f.write_text('{"id": 99, "caption": "x"}\n')
+    with pytest.raises(captions.CaptionError):
+        captions.read_import(con, f)
+
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_openai_backend_sends_image_and_facts(setup, monkeypatch):
+    cfg, con = setup
+    cfg["captions"].update(url="http://llm.invalid/v1", model="m")
+    monkeypatch.setenv("DARKROOM_CAPTION_API_KEY", "k")
+    seen = {}
+
+    def opener(req, timeout):
+        seen["url"], seen["auth"] = req.full_url, req.get_header("Authorization")
+        seen["body"] = json.loads(req.data)
+        return _Resp(json.dumps({"choices": [{"message": {"content": ' "A seal hauled out on the rocks."  '}}]}).encode())
+
+    row = con.execute("SELECT * FROM photos WHERE id = 1").fetchone()
+    text = captions.openai_draft(cfg, row, captions.facts(row, cfg), captions.rules(cfg), opener=opener)
+    assert text == "A seal hauled out on the rocks."
+    assert seen["url"] == "http://llm.invalid/v1/chat/completions" and seen["auth"] == "Bearer k"
+    parts = seen["body"]["messages"][1]["content"]
+    assert parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert "Never invent memories" in seen["body"]["messages"][0]["content"]
+
+
+def test_screen_edits_and_approves_captions(setup, tmp_path):
+    cfg, con = setup
+    captions.save(con, cfg, 1, "A seal on the beach.", "test")
+    rows = con.execute("SELECT * FROM photos WHERE id IN (1, 2)").fetchall()
+    review.save_round(con, "c1", "captions", {}, [1, 2])
+    out = tmp_path / "screen"
+    preview.build(con, cfg, rows, out, meta={"round": "c1", "preset": "captions"})
+    data = {p["id"]: p for p in json.loads((out / "preview.json").read_text())["photos"]}
+    assert data[1]["draft"]["text"] == "A seal on the beach." and "draft" not in data[2]
+    server = preview.make_server(cfg, out, "127.0.0.1", 0, round_name="c1")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        assert _call(base, "/api/captions")[1]["1"]["draft"]["status"] == "draft"
+        assert _call(base, "/api/caption", {"id": 1, "action": "approve", "text": "A breathtaking seal."})[0] == 409
+        code, body = _call(base, "/api/caption", {"id": 1, "action": "approve", "text": "A seal asleep on the sand."})
+        assert code == 200 and body["caption"] == "A seal asleep on the sand." and body["draft"]["status"] == "approved"
+        assert con.execute("SELECT caption FROM photos WHERE id = 1").fetchone()[0] == "A seal asleep on the sand."
+        assert _call(base, "/api/caption", {"id": 2, "action": "save", "text": "Sunset over the lake."})[0] == 200
+        assert con.execute("SELECT caption FROM photos WHERE id = 2").fetchone()[0] is None  # saved, not published
+        assert _call(base, "/api/caption", {"id": 4, "action": "save", "text": "x"})[0] == 400  # not in this round
+    finally:
+        server.shutdown()
+        server.server_close()

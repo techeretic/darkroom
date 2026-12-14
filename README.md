@@ -358,6 +358,57 @@ darkroom preview --repeats && darkroom preview --no-build --host 192.168.1.50   
 > The preview and review servers have no login. Keep them on `localhost` or a private network address;
 > never expose them to the internet. With `--allow-publish`, anyone who can reach the screen can publish.
 
+### 4½ · Captions <sub>(optional)</sub>
+
+Captions are drafted, checked and reviewed before anything is published. A draft never replaces a
+published caption: only **approving** it does, and it goes live on the next `push`.
+
+```bash
+darkroom captions draft --album 2024-yosemite   # drafts for picked photos with no caption yet
+darkroom captions review                         # edit, approve or reject each one on the review screen
+darkroom push --yes                              # approved captions go out with the manifest
+```
+
+```mermaid
+flowchart LR
+    P["📷 picked photo<br/>no caption"] --> F["🧾 facts<br/>EXIF · album · species · scene"]
+    P --> I["🖼️ small JPEG<br/>metadata stripped"]
+    F & I --> B{"✍️ backend"}
+    B -- "openai-compatible<br/>endpoint" --> D["📝 draft"]
+    B -- "export pack →<br/>caption anywhere → import" --> D
+    D --> L{"🔎 lint"}
+    L --> R["👀 review screen<br/>edit · approve · reject"]
+    R -- approve --> C[("photos.caption")]
+    C --> M["📄 manifest on next push"]
+
+    classDef src fill:#fde68a,stroke:#d97706,color:#1f2937
+    classDef step fill:#ddd6fe,stroke:#7c3aed,color:#1e1b4b
+    classDef gate fill:#bae6fd,stroke:#0284c7,color:#0f172a
+    classDef ok fill:#bbf7d0,stroke:#16a34a,color:#052e16
+    class P src
+    class F,I,D,R step
+    class B,L gate
+    class C,M ok
+```
+
+- **Backends.** `openai` talks to any OpenAI-compatible `/chat/completions` endpoint that accepts images:
+  a hosted API, or a local server such as vLLM, llama.cpp or Ollama. Set `[captions] url` and `model`;
+  the key, if any, comes from `DARKROOM_CAPTION_API_KEY`. Or skip the backend entirely:
+  `darkroom captions export DIR` writes a prompt pack (small images, facts, rules) to caption by hand or
+  with any tool, and `darkroom captions import FILE.jsonl` reads `{"id": ..., "caption": ...}` lines back.
+- **What the backend sees.** A downscaled JPEG with every bit of metadata stripped (no GPS ever leaves
+  the machine), plus facts from the photo itself: camera, lens, focal length, exposure, date, album, and
+  what analysis found. Impossible values (an adapted lens reporting f/2048) are dropped.
+- **Rules.** Built in: first person, one or two plain sentences, grounded in the facts, no invented
+  memories, no references to other photos (the site shuffles), no em dashes or stock phrases, and nothing
+  that gives away where you live. Add your own voice guide with `[captions] style = "style.md"`.
+- **Lint.** Every draft is checked for em dashes, stock phrases (extend with `[captions] banned`),
+  references to other photos and length. A draft that fails lint can't be approved without `--force`.
+- **Review.** `darkroom captions review` opens the review screen on every photo with an open draft.
+  The viewer shows the draft in an editable box with **Save draft**, **Approve caption** and
+  **Reject draft**; approving moves to the next photo. `captions list`, `lint`, `approve --all-clean`
+  and `reject` do the same from the terminal.
+
 ### 5 · Build
 
 ```bash

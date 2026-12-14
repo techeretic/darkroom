@@ -98,6 +98,16 @@ CREATE TABLE IF NOT EXISTS marks (
   status   TEXT NOT NULL,
   at       TEXT NOT NULL
 );
+-- Caption drafts (darkroom captions): one per photo. Only `approve` copies the text into photos.caption.
+CREATE TABLE IF NOT EXISTS caption_drafts (
+  photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  text     TEXT NOT NULL,
+  status   TEXT NOT NULL DEFAULT 'draft',  -- draft | approved | rejected
+  source   TEXT,                           -- backend name, an import file, or "edit"
+  lint     TEXT,                           -- JSON list of problems found when saved
+  created  TEXT NOT NULL,
+  updated  TEXT NOT NULL
+);
 -- Tiny greyscale layout (32x32, mean-removed, unit norm, float16) for duplicate checks (darkroom groups).
 CREATE TABLE IF NOT EXISTS layouts (
   photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
