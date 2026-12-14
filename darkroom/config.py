@@ -91,6 +91,8 @@ DEFAULTS: dict = {
         "max_chars": 320,
         "image_width": 1024,  # long side of the metadata-free JPEG sent to the backend
         "temperature": 0.7,
+        "max_tokens": 600,  # room for reasoning models to think before they answer
+        "extra": {},  # extra request fields, e.g. { reasoning_effort = "low" }
         "timeout_s": 120,
     },
     "analyze": {
@@ -120,7 +122,7 @@ DEFAULTS: dict = {
 
 # Tables whose keys are user data rather than settings.
 _REPLACE = {"overrides", "wallpapers"}
-_UPDATE = {"camera_names", "species_extra", "presets"}
+_UPDATE = {"camera_names", "species_extra", "presets", "extra"}
 
 SEARCH = [
     Path("darkroom.toml"),

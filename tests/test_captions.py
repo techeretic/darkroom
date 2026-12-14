@@ -124,3 +124,55 @@ def test_screen_edits_and_approves_captions(setup, tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_extra_fields_max_tokens_and_inline_reasoning(setup):
+    cfg, con = setup
+    cfg["captions"].update(url="http://llm.invalid/v1", model="m", max_tokens=900, extra={"reasoning_effort": "low"})
+    seen = {}
+
+    def opener(req, timeout):
+        seen["body"] = json.loads(req.data)
+        return _Resp(json.dumps({"choices": [{"message": {"content": "<think>hmm</think>\nRocks at low tide."}}]}).encode())
+
+    row = con.execute("SELECT * FROM photos WHERE id = 1").fetchone()
+    assert captions.openai_draft(cfg, row, {}, "rules", opener=opener) == "Rocks at low tide."
+    assert seen["body"]["reasoning_effort"] == "low" and seen["body"]["max_tokens"] == 900
+
+    def empty(req, timeout):
+        return _Resp(json.dumps({"choices": [{"message": {"content": "<think>only thinking</think>"}}]}).encode())
+
+    with pytest.raises(captions.CaptionError, match="max_tokens"):
+        captions.openai_draft(cfg, row, {}, "rules", opener=empty)
+
+
+def test_cli_draft_to_file_compares_runs_without_touching_drafts(setup, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from darkroom import cli
+
+    cfg, con = setup
+    curate_rows = con.execute("SELECT * FROM photos WHERE id IN (1, 2)").fetchall()
+    from darkroom import curate
+
+    curate.set_status(con, curate_rows, "picked")
+    captions.save(con, cfg, 1, "My draft.", "test")
+    seen = []
+
+    def fake(cfg_, row, f, rules, opener=None):
+        seen.append((cfg_["captions"]["url"], cfg_["captions"]["model"], cfg_["captions"]["extra"]))
+        return f"Caption for {row['id']}."
+
+    monkeypatch.setattr(captions, "openai_draft", fake)
+    toml = tmp_path / "darkroom.toml"
+    toml.write_text(f'[paths]\nstate = "{tmp_path / "state"}"\n')
+    cli.state._con = None
+    res = CliRunner().invoke(cli.app, ["-c", str(toml), "captions", "draft", "--out", str(tmp_path / "run.jsonl"),
+                                       "--url", "http://x/v1", "--model", "mm", "--extra", '{"reasoning_effort": "low"}'])
+    assert res.exit_code == 0, res.output
+    lines = [json.loads(x) for x in (tmp_path / "run.jsonl").read_text().splitlines()]
+    assert {x["id"] for x in lines} == {1, 2}  # photos with drafts are included in a file run
+    assert all(x["model"] == "mm" and x["lint"] == [] for x in lines)
+    assert seen[0] == ("http://x/v1", "mm", {"reasoning_effort": "low"})
+    assert captions.drafts(con)[1]["text"] == "My draft." and 2 not in captions.drafts(con)  # drafts untouched
+    cli.state._con = None

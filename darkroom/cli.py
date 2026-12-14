@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from fnmatch import fnmatch
 from collections import Counter
 from pathlib import Path
@@ -987,6 +988,12 @@ def captions_draft(
     redraft: Annotated[bool, typer.Option("--redraft", help="Replace existing drafts (never approved ones)")] = False,
     limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 50,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show the facts and rules, call nothing")] = False,
+    out: Annotated[Optional[Path], typer.Option("--out", "-o", help="Write this run to a JSONL file instead of "
+                                                "the drafts (to compare models on the same photos)")] = None,
+    url: Annotated[Optional[str], typer.Option("--url", help="Override [captions] url for this run")] = None,
+    model: Annotated[Optional[str], typer.Option("--model", help="Override [captions] model for this run")] = None,
+    extra: Annotated[Optional[str], typer.Option("--extra", help='Extra request fields as JSON, e.g. '
+                                                 '\'{"reasoning_effort": "low"}\'')] = None,
 ):
     """Draft captions with the [captions] backend. Drafts are stored, never published, until approved.
 
@@ -997,8 +1004,17 @@ def captions_draft(
     from . import captions as cap
 
     con, cfg = state.con, state.cfg
+    if url:
+        cfg["captions"]["url"] = url
+    if model:
+        cfg["captions"]["model"] = model
+    if extra:
+        try:
+            cfg["captions"]["extra"] = {**cfg["captions"]["extra"], **json.loads(extra)}
+        except (ValueError, TypeError):
+            fail("--extra must be a JSON object")
     rows = _caption_rows(patterns, album, status, include_captioned)
-    have = cap.drafts(con)
+    have = {} if out else cap.drafts(con)
     rows = [r for r in rows if r["id"] not in have or (redraft and have[r["id"]]["status"] != "approved")][:limit]
     if not rows:
         fail("nothing to caption (photos with a caption or a draft are skipped; see --include-captioned, --redraft)")
@@ -1016,12 +1032,20 @@ def captions_draft(
     if cfg["captions"]["backend"] != "openai":
         fail("the only built-in backend is openai; or use `darkroom captions export` and `import`")
     ok = bad = 0
+    sink = open(out, "w") if out else None
     with _progress() as prog:
         task = prog.add_task("drafting", total=len(rows))
         for r in rows:
             try:
+                t0 = time.monotonic()
                 text = cap.openai_draft(cfg, r, cap.facts(r, cfg, found.get(r["id"])), rule_text)
-                cap.save(con, cfg, r["id"], text, "openai:" + cfg["captions"]["model"], replace=redraft)
+                if sink:
+                    sink.write(json.dumps({"id": r["id"], "public_id": r["public_id"], "caption": text,
+                                           "model": cfg["captions"]["model"], "lint": cap.lint(text, cfg),
+                                           "seconds": round(time.monotonic() - t0, 2)}, ensure_ascii=False) + "\n")
+                    sink.flush()
+                else:
+                    cap.save(con, cfg, r["id"], text, "openai:" + cfg["captions"]["model"], replace=redraft)
                 ok += 1
             except cap.CaptionError as e:
                 bad += 1
@@ -1029,6 +1053,10 @@ def captions_draft(
                 if bad >= 3 and ok == 0:
                     fail("the backend failed three times in a row; stopping")
             prog.advance(task)
+    if sink:
+        sink.close()
+        console.print(f"wrote {ok} caption(s) to {out}" + (f", {bad} failed" if bad else ""))
+        return
     flagged = sum(1 for d in cap.drafts(con, "draft").values() if json.loads(d["lint"] or "[]"))
     console.print(f"drafted {ok} caption(s)" + (f", {bad} failed" if bad else "")
                   + (f"; {flagged} draft(s) need a look (darkroom captions lint)" if flagged else ""))

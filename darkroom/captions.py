@@ -206,9 +206,10 @@ def openai_draft(cfg, row: sqlite3.Row, f: dict, rule_text: str, opener=urllib.r
         raise CaptionError("set [captions] url and model for the openai backend")
     img = base64.b64encode(image(row, c["image_width"])).decode()
     body = {
+        **(c["extra"] or {}),
         "model": c["model"],
         "temperature": c["temperature"],
-        "max_tokens": 200,
+        "max_tokens": c["max_tokens"],
         "messages": [
             {"role": "system", "content": rule_text},
             {"role": "user", "content": [
@@ -236,7 +237,11 @@ def openai_draft(cfg, row: sqlite3.Row, f: dict, rule_text: str, opener=urllib.r
         raise CaptionError("caption backend sent an unexpected reply") from None
     if isinstance(text, list):  # some servers return content parts
         text = " ".join(p.get("text", "") for p in text if isinstance(p, dict))
-    return " ".join(str(text).strip().strip('"').split())
+    text = re.sub(r"(?s)<think>.*?</think>", "", str(text or ""))  # servers that inline their reasoning
+    text = " ".join(text.strip().strip('"').split())
+    if not text:
+        raise CaptionError("caption backend returned no text (raise [captions] max_tokens for reasoning models)")
+    return text
 
 
 def export_pack(cfg, rows: list[sqlite3.Row], analysis: dict, out: Path) -> int:

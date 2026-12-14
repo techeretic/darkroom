@@ -408,6 +408,9 @@ flowchart LR
   The viewer shows the draft in an editable box with **Save draft**, **Approve caption** and
   **Reject draft**; approving moves to the next photo. `captions list`, `lint`, `approve --all-clean`
   and `reject` do the same from the terminal.
+- **Comparing models.** `darkroom captions draft --out run.jsonl --url … --model …` writes one run to a
+  file instead of the drafts, so several models can caption the same photos. `--extra '{"reasoning_effort": "low"}'`
+  passes extra request fields; `[captions] max_tokens` leaves room for reasoning models.
 
 ### 5 · Build
 
