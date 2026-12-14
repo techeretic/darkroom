@@ -164,10 +164,12 @@ def approve(con: sqlite3.Connection, cfg, photo_id: int, text: str | None = None
     With `source` (a candidate's source), records where the approved text came from."""
     if text is not None:
         edit(con, cfg, photo_id, text)
-        if source:
-            cand = con.execute("SELECT text FROM caption_candidates WHERE photo_id = ? AND source = ?",
-                               (photo_id, source)).fetchone()
-            label = source if cand and " ".join(cand["text"].split()) == " ".join(text.split()) else f"edit:{source}"
+        same = [c["source"] for c in con.execute(
+            "SELECT source, text FROM caption_candidates WHERE photo_id = ?", (photo_id,))
+            if " ".join(c["text"].split()) == " ".join(text.split())]
+        # The text decides: a candidate it matches word for word is the source, whatever was clicked last.
+        label = (source if source in same else same[0]) if same else (f"edit:{source}" if source else None)
+        if label:
             con.execute("UPDATE caption_drafts SET source = ? WHERE photo_id = ?", (label, photo_id))
     row = con.execute("SELECT * FROM caption_drafts WHERE photo_id = ?", (photo_id,)).fetchone()
     if row is None:

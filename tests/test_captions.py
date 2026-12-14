@@ -193,6 +193,8 @@ def test_candidates_compare_and_approve_records_source(setup, tmp_path):
     captions.approve(con, cfg, 2, text="A gull standing on a post.", source="a")
     d = captions.drafts(con)
     assert d[1]["source"] == "model-a" and d[2]["source"] == "edit:a"
+    captions.approve(con, cfg, 1, text="Low tide — rocks.", source="model-a", force=True)  # text is model-b's
+    assert captions.drafts(con)[1]["source"] == "model-b"
     assert con.execute("SELECT caption FROM photos WHERE id = 1").fetchone()[0] == "Rocks at low tide."
 
 
