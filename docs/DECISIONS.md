@@ -270,3 +270,6 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 
 **Alternatives:** Captions under every tile (a taller grid), one featured photo at the top, a one-per-row journal, or captions only in the viewer.
 
+
+### D-015 / D-024 addendum (2026-12-14): owner overrides
+A held photo can still be published when the owner, after seeing why it was held, explicitly keeps it. Holds are advice, not vetoes. The override is recorded with the round's marks.
