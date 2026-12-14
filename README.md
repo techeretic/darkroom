@@ -278,6 +278,12 @@ from staging; publish through `build` and `push`.
 Each round has a name and its own gallery, so starting a new one never replaces a screen someone is
 still working through. Decisions are saved as you make them.
 
+<p align="center">
+  <img src="docs/assets/review-grid.jpg" alt="The review screen: a justified grid of photos with aesthetic scores, Kept and Skipped badges, filters and a Publish button" width="100%">
+  <br><sub>The review screen: best first, with the score on each photo. Kept and Skipped badges show decisions as you make them.
+  Screenshot photos © Prathamesh Shetye, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub>
+</p>
+
 ```bash
 darkroom review --preset animals                    # new round: undecided animal photos
 darkroom review --preset best --host 192.168.1.50   # serve to your LAN only
@@ -301,6 +307,11 @@ the screen, each photo lists **why it is there**: species, scenes, people verdic
 Anything worth a second look gets an orange **check** badge, such as people with visible faces or faces that
 weren't checked.
 
+<p align="center">
+  <img src="docs/assets/review-viewer.jpg" alt="The full-screen viewer with Keep and Skip buttons, wallpaper downloads and chips explaining why the photo was selected" width="100%">
+  <br><sub>Full screen: <kbd>K</kbd> keep, <kbd>X</kbd> skip, <kbd>←</kbd> <kbd>→</kbd> browse. The chips along the bottom say why the photo is in the round.</sub>
+</p>
+
 **Publishing from the screen** is off unless you start with `--allow-publish`. When it's on, the screen
 gets a **Publish my keeps…** button. The publish happens in two steps:
 1. **Check what would change.** This renders any picks not rendered yet, refuses if a picked photo has a
@@ -308,13 +319,19 @@ gets a **Publish my keeps…** button. The publish happens in two steps:
 2. **Publish now**, behind a confirm. This uploads, sends the manifest last, and deletes objects that no
    pick uses any more. That includes photos you skipped that were online.
 
+<p align="center">
+  <img src="docs/assets/review-publish.jpg" alt="The publish dialog: photos on the site after publishing, files to upload and files to delete, with Close and Publish now buttons" width="80%">
+  <br><sub>The dry-run summary that comes before anything is uploaded (example numbers).</sub>
+</p>
+
 The summary can only be published once; if anything changes, check again. The R2 keys come from the
 environment, the same as `push`.
 
 #### 👀 Preview before you pick
 
 `preview` renders candidates with the exact publish pipeline (web sizes, wallpapers, scrubbed
-original) into a private gallery. It picks nothing and uploads nothing; the people guard applies.
+original) into a private gallery. It picks nothing and uploads nothing; the people guard applies. It uses the same screen as
+`review` (above), without rounds.
 
 ```bash
 darkroom preview --people hidden --best-of-group --min-score 6            # build the gallery
