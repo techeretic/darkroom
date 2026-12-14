@@ -36,6 +36,8 @@ Eleventy…) can turn into pages.
 | 🧠 **Understand** | Finds people (in focus or background), animals by species, scene types and visible faces, all on your own GPU. |
 | 🎞️ **Cull** | Groups bursts, near-duplicates, re-exports and copies, suggests the best frame of each, and ranks every photo with an aesthetic score. No GPU, seconds. |
 | ✅ **Shortlist** | Filters such as `--people hidden --species bird --best-of-group --min-score 6`, with a people guard that holds back portraits. |
+| 👀 **Review** | One command opens a private review screen for a round: keep or skip with a key, see why each photo was chosen, publish your keeps behind a confirm. |
+| ✍️ **Caption** | Drafts captions in your own voice from the photo and its EXIF with any OpenAI-compatible model, lints them, and lets several models compete blind. Nothing goes live until you approve it. |
 | 🖼️ **Render** | AVIF + WebP from 480 to 3840 px, 4K/ultrawide/phone wallpapers, share cards and a scrubbed full-size original. |
 | ☁️ **Publish** | Content-addressed uploads to R2 that are cached forever, plus `photos.json` for your site. |
 
@@ -78,7 +80,9 @@ flowchart LR
         DB[("🗃️ SQLite index")]
         AN["🧠 analyze<br/>people · animals · faces"]
         CU["🎞️ groups · scores<br/>bursts · aesthetics"]
+        RV["👀 review<br/>keep · skip"]
         PK["✅ pick"]
+        CP["✍️ captions<br/>draft · compare · approve"]
         BU["🖼️ build<br/>sizes · wallpapers · scrub"]
         MF["📄 manifest"]
         ST["📦 stage<br/>planning copies"]
@@ -90,7 +94,8 @@ flowchart LR
     ARC -- scan --> DB
     CAT -. picks & ratings .-> DB
     DB <--> AN
-    DB --> CU --> PK --> BU -- push --> R2
+    DB --> CU --> RV --> PK --> BU -- push --> R2
+    PK --> CP --> MF
     BU --> MF -- photos.json --> SITE
     DB -.-> ST
     R2 -- images --> SITE
@@ -102,7 +107,7 @@ flowchart LR
     classDef side fill:#e5e7eb,stroke:#6b7280,color:#111827
     class ARC,CAT src
     class DB store
-    class AN,CU,PK,BU,MF step
+    class AN,CU,RV,PK,BU,MF,CP step
     class R2,SITE pub
     class ST side
 ```
@@ -308,8 +313,8 @@ Anything worth a second look gets an orange **check** badge, such as people with
 weren't checked.
 
 <p align="center">
-  <img src="docs/assets/review-viewer.jpg" alt="The full-screen viewer with Keep and Skip buttons, wallpaper downloads and chips explaining why the photo was selected" width="100%">
-  <br><sub>Full screen: <kbd>K</kbd> keep, <kbd>X</kbd> skip, <kbd>←</kbd> <kbd>→</kbd> browse. The chips along the bottom say why the photo is in the round.</sub>
+  <img src="docs/assets/review-viewer.jpg" alt="The full-screen viewer with Keep and Skip buttons, the photo's live caption in an editable box, and chips explaining why the photo was selected" width="100%">
+  <br><sub>Full screen: <kbd>K</kbd> keep, <kbd>X</kbd> skip, <kbd>←</kbd> <kbd>→</kbd> browse. The caption box edits the photo's caption in place; the chips along the bottom say why the photo is in the round.</sub>
 </p>
 
 **Publishing from the screen** is off unless you start with `--allow-publish`. When it's on, the screen
@@ -404,22 +409,38 @@ flowchart LR
   that gives away where you live. Add your own voice guide with `[captions] style = "style.md"`.
 - **Lint.** Every draft is checked for em dashes, stock phrases (extend with `[captions] banned`),
   references to other photos and length. A draft that fails lint can't be approved without `--force`.
-- **Review.** `darkroom captions review` opens the review screen on every photo with an open draft.
+- **Review.** `darkroom captions review` opens the review screen on every photo with an open draft or with candidates.
   The viewer shows the draft in an editable box with **Save draft**, **Approve caption** and
   **Reject draft**; approving moves to the next photo. `captions list`, `lint`, `approve --all-clean`
   and `reject` do the same from the terminal.
-- **Comparing models.** Caption the same photos with several models, then pick blind on the review screen:
+- **Comparing models.** Caption the same photos with several models (or yourself), then pick blind on the
+  review screen:
 
   ```bash
   darkroom captions draft --compare --url http://localhost:8000/v1 --model model-a
   darkroom captions draft --compare --url http://localhost:11434/v1 --model model-b
-  darkroom captions compare their-run.jsonl     # or load runs written with --out, or by hand
-  darkroom captions review                      # A/B/C in a shuffled order; Reveal sources shows who wrote which
+  darkroom captions compare my-own.jsonl        # or load runs written with --out, or by hand
+  darkroom captions review                      # A/B/C, shuffled per photo
   ```
 
-  Picking a candidate loads it into the caption box to edit; approving records which source won
-  (`edit:<source>` when you changed it). `darkroom captions draft --out run.jsonl` still writes a run to a file. `--extra '{"reasoning_effort": "low"}'`
-  passes extra request fields; `[captions] max_tokens` leaves room for reasoning models.
+  Each photo shows its candidates as **A**, **B**, **C** in a stable shuffled order, so position gives
+  nothing away. Clicking one loads it into the caption box to edit; **Approve caption** publishes it on the
+  next push. darkroom credits the candidate whose text you approved, or records `edit:<source>` if you
+  changed it. **Reveal sources** shows who wrote which and a running tally.
+
+<p align="center">
+  <img src="docs/assets/captions-compare.jpg" alt="The caption box on the review screen: three candidate captions labelled A, B and C with C selected and loaded into the editable caption box, plus Save draft, Approve caption and Reject draft" width="100%">
+  <br><sub>Blind: three candidates for one photo, C picked and loaded into the box to edit or approve.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/captions-reveal.jpg" alt="The same candidates after Reveal sources: each labelled with its source and response time, and a tally of approved captions per source" width="80%">
+  <br><sub>After <b>Reveal sources</b>: who wrote which, how long it took, and the tally so far (demo data).</sub>
+</p>
+
+- **Model options.** `darkroom captions draft --out run.jsonl` writes a run to a file instead of storing it.
+  `--extra '{"reasoning_effort": "low"}'` passes extra request fields; `[captions] max_tokens` leaves room
+  for reasoning models, and inline `<think>` blocks are stripped.
 
 ### 5 · Build
 
