@@ -19,7 +19,9 @@
   <a href="#-workflow">Workflow</a> ·
   <a href="#-privacy-and-safety">Privacy</a> ·
   <a href="#-the-manifest">Manifest</a> ·
-  <a href="docs/DECISIONS.md">Decisions</a>
+  <a href="docs/DECISIONS.md">Decisions</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://darkroom.prathamesh.dev">Project page</a>
 </p>
 
 ---
