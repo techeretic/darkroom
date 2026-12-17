@@ -96,6 +96,16 @@
   #cap .cand .l { font-weight: 700; font-size: 12px; color: var(--dim); padding-top: 2px; min-width: 18px; }
   #cap .cand .m { grid-column: 2; font-size: 11px; color: var(--dim); display: flex; gap: 6px; flex-wrap: wrap; }
   #cap .tally { font-size: 12px; color: var(--dim); }
+  #tags { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; max-width: 980px; }
+  #tags .ch { font-size: 12px; color: var(--dim); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #tags .ch b { color: var(--fg); font-weight: 600; }
+  #tags .st { padding: 1px 7px; border-radius: 99px; background: #1d1d22; border: 1px solid var(--line); }
+  #tags .st.draft { background: #13304a; color: #9fd0ff; border-color: #22507a; }
+  #tags .st.approved { background: #10351f; color: #9ff0b8; border-color: #1f6b3a; }
+  #tags .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  #tags .chip { padding: 3px 10px; border-radius: 99px; font-size: 12px; background: #1d1d22; color: var(--dim);
+    border: 1px solid var(--line); cursor: pointer; }
+  #tags .chip.on { background: #10351f; color: #9ff0b8; border-color: #1f6b3a; }
   .round { color: var(--dim); font-size: 12px; }
   .round b { color: var(--fg); font-weight: 600; }
   #pubBtn { margin-left: 4px; background: linear-gradient(90deg,#ff4d6d,#ff9a5a); color: #1a0508; border: 0; border-radius: 8px;
@@ -223,6 +233,7 @@ function bar() {
       <a href="${p.base}/${p.original.file}" download>original ${mb} MB</a>
       <button onclick="closeView()">Close</button></span>
     ${capBox(p)}
+    ${tagBox(p)}
     ${(p.why || p.flags) ? `<div id="why">${(p.flags || []).map(f => `<span class="w">⚠ ${esc(f)}</span>`).join("")}${(p.why || []).map(w => `<span>${esc(w)}</span>`).join("")}</div>` : ""}`;
 }
 let served = false, reveal = false;
@@ -281,6 +292,37 @@ async function capAct(action) {
   if (res.candidates) p.candidates = res.candidates;
   toast(action === "approve" ? "Approved: live on the next publish" : action === "reject" ? "Draft rejected" : "Draft saved");
   if (action === "approve" && meta && meta.preset === "captions" && cur + 1 < shown.length) open(cur + 1); else bar();
+}
+let vocab = null;
+function tagBox(p) {
+  if (!served || !vocab || !p.tagInfo) return "";
+  const t = p.tagInfo, sel = new Set(p._tags || t.suggested || t.tags || []);
+  const st = t.tag_status === "draft" ? "draft" : (t.tags && t.tags.length ? "approved" : "none");
+  const live = t.suggested && (t.tags || []).length ? `<span>· live now: ${t.tags.map(k => esc(vocab[k] || k)).join(", ")}</span>` : "";
+  return `<div id="tags"><div class="ch"><b>Tags</b><span class="st ${st}">${st === "none" ? "no tags" : st === "draft" ? "suggested" : "live"}</span>${live}</div>
+    <div class="chips">${Object.entries(vocab).map(([k, label]) =>
+      `<button class="chip${sel.has(k) ? " on" : ""}" aria-pressed="${sel.has(k)}" onclick="toggleTag('${esc(k)}')">${esc(label)}</button>`).join("")}</div>
+    <div class="ca" style="display:flex;gap:6px"><button class="k" onclick="tagAct('approve')">Approve tags</button>
+      ${t.tag_status === "draft" ? `<button class="x" onclick="tagAct('reject')">Reject suggestion</button>` : ""}</div></div>`;
+}
+function toggleTag(k) {
+  const p = shown[cur]; if (!p || !p.tagInfo) return;
+  const sel = new Set(p._tags || p.tagInfo.suggested || p.tagInfo.tags || []);
+  sel.has(k) ? sel.delete(k) : sel.add(k);
+  p._tags = [...sel]; $("#tags").outerHTML = tagBox(p);
+}
+async function tagAct(action) {
+  const p = shown[cur]; if (!p || !p.tagInfo) return;
+  const body = { id: p.id, action };
+  if (action === "approve") body.tags = p._tags || p.tagInfo.suggested || p.tagInfo.tags || [];
+  const r = await fetch("api/tag", { method: "POST", headers: { "Content-Type": "application/json", "X-Darkroom": "1" },
+    body: JSON.stringify(body) });
+  const res = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(res.error || `failed (${r.status})`); return; }
+  p.tagInfo = res; delete p._tags;
+  toast(action === "approve" ? "Tags approved: live on the next publish" : "Suggestion rejected");
+  if (action === "approve" && meta && meta.preset === "tags" && cur + 1 < shown.length) open(cur + 1);
+  else { const el = $("#tags"); if (el) el.outerHTML = tagBox(p); bar(); }
 }
 function full() { const p = shown[cur]; $("#big").srcset = ""; $("#big").src = `${p.base}/${p.original.file}`; toast("loading full size…"); }
 function closeView() { $("#view").classList.remove("open"); cur = -1; render(); }
@@ -455,6 +497,11 @@ let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(ren
     const cs = await (await fetch("api/captions", { cache: "no-store" })).json();
     for (const p of photos) if (cs[p.id]) { p.caption = cs[p.id].caption; if (cs[p.id].draft) p.draft = cs[p.id].draft; else delete p.draft;
       if (cs[p.id].candidates) p.candidates = cs[p.id].candidates; }
+    try {
+      const tg = await (await fetch("api/tags", { cache: "no-store" })).json();
+      vocab = tg.vocabulary;
+      for (const p of photos) if (tg.photos[p.id]) p.tagInfo = tg.photos[p.id];
+    } catch (e) { vocab = null; }
   } catch (e) { document.querySelectorAll(".help").forEach(h => h.textContent = "read-only (open with darkroom preview --serve to keep / skip)"); }
   render();
 })();

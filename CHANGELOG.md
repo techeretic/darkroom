@@ -4,6 +4,16 @@ All notable changes to darkroom. The format follows [Keep a Changelog](https://k
 and darkroom uses [semantic versioning](https://semver.org/). While it is 0.x, a minor version may change
 commands or config. The reasoning behind each change is in the [decision log](docs/DECISIONS.md).
 
+## [Unreleased]
+
+### Added
+
+- **`darkroom tags`** ([D-031](docs/DECISIONS.md#d-031)): tag photos from a short, fixed list (macro,
+  animals, water...) so a site can be browsed by kind of photo. `suggest` uses rules from the lens,
+  analysis and scene labels, plus an optional vision model that may only choose from the list. `review`
+  shows tag chips on the review screen. `approve`, `set`, `list`, `reject` and `vocab` work from the
+  terminal. Only approved tags reach `photos.tags` and the manifest.
+
 ## [0.2.0] - 2026-12-14
 
 darkroom now covers the whole path from an archive to a captioned, published library: cull what you have,

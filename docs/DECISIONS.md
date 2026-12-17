@@ -37,6 +37,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-028](#d-028) | The site's home page mixes story cards into the masonry and shows captions on hover | Accepted |
 | [D-029](#d-029) | Captions are drafted, linted and approved before they publish | Accepted |
 | [D-030](#d-030) | Comparing caption sources happens blind, on the review screen | Accepted |
+| [D-031](#d-031) | Tags come from a short fixed list, suggested and then approved | Accepted |
 
 ---
 
@@ -290,6 +291,13 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 **Why:** The first comparison ran on a separate static page whose picks lived in the browser and had to be copied back by hand. On the review screen, picks land in the database and go live on the next push like any approved caption.
 
 **Alternatives:** A separate comparison page (a second tool and a manual hand-off); showing sources openly (biases the pick, and it's still one click away).
+
+### D-031
+**Decision:** tags come from a short, fixed list in config (`[tags] vocabulary`, slug = label), not free-form hashtags. `darkroom tags suggest` combines rules (a macro lens, an animal as the subject, confident scene labels) with an optional vision model that may only choose from the list. Suggestions live in their own table; only **approve** writes `photos.tags`, which the manifest already carries. Some tags imply others (`waterfalls` → `water`).
+
+**Why:** The point is browsing ("every macro", "everything with water"), which needs every tag to have enough photos and one spelling. A model left to invent hashtags produces hundreds of one-photo tags. Scene labels alone are too unreliable to publish unread, so tags go through the same review screen as captions.
+
+**Alternatives:** Free hashtags in captions (inconsistent, clutters the text); publishing raw scene labels (wrong too often, and the names suit a classifier, not a visitor); Lightroom keywords only (most of the archive has none).
 
 ### D-015 / D-024 addendum (2026-12-14): owner overrides
 A held photo can still be published when the owner, after seeing why it was held, explicitly keeps it. Holds are advice, not vetoes. The override is recorded with the round's marks.

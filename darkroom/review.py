@@ -30,6 +30,7 @@ PRESET_HELP = {
     "landscapes": "no people or animals, a landscape-type scene, best frame of each burst, score 5.8 and up",
     "no-people": "anything with no visible people, best frame of each burst",
     "captions": "photos with an open caption draft: edit it, then Approve (goes live on the next publish) or Reject",
+    "tags": "photos with an open tag suggestion: add or remove tags, then Approve (goes live on the next publish)",
 }
 
 

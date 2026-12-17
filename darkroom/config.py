@@ -95,6 +95,26 @@ DEFAULTS: dict = {
         "extra": {},  # extra request fields, e.g. { reasoning_effort = "low" }
         "timeout_s": 120,
     },
+    "tags": {
+        # slug = label, in the order a site lists them. Replacing it replaces the whole list.
+        "vocabulary": {
+            "animals": "Animals", "birds": "Birds", "macro": "Macro", "flowers": "Flowers", "plants": "Plants",
+            "water": "Water", "coast": "Ocean & coast", "lakes-rivers": "Lakes & rivers", "waterfalls": "Waterfalls",
+            "mountains": "Mountains", "desert": "Desert", "forest": "Forest", "snow": "Snow",
+            "night-sky": "Night sky", "sunset-sunrise": "Sunset & sunrise", "city": "City", "vehicles": "Vehicles",
+            "trains": "Trains",
+        },
+        # a tag -> tags it always brings along
+        "implies": {"birds": ["animals"], "coast": ["water"], "lakes-rivers": ["water"], "waterfalls": ["water"]},
+        "scene_min": 0.35,  # an analysis scene label counts as a rule suggestion from this score up
+        "url": "",  # vision pass; empty = use [captions] url and model
+        "model": "",
+        "api_key_env": "",  # empty = [captions] api_key_env
+        "image_width": 768,
+        "max_tokens": 600,
+        "extra": {},
+        "timeout_s": 120,
+    },
     "analyze": {
         "device": "cuda",
         "max_vram_gb": 4.0,  # hard cap; the GPU is shared with other services
@@ -121,7 +141,7 @@ DEFAULTS: dict = {
 }
 
 # Tables whose keys are user data rather than settings.
-_REPLACE = {"overrides", "wallpapers"}
+_REPLACE = {"overrides", "wallpapers", "vocabulary", "implies"}
 _UPDATE = {"camera_names", "species_extra", "presets", "extra"}
 
 SEARCH = [
