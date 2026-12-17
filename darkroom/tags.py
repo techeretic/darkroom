@@ -29,7 +29,7 @@ STATUSES = ("draft", "approved", "rejected")
 HINTS = {
     "animals": "any animal is a clear subject (birds, mammals, insects, reptiles, sea life, pets)",
     "birds": "a bird is a clear subject",
-    "macro": "an extreme close-up of something small (an insect, the middle of a flower, a water drop, texture)",
+    "macro": "an extreme close-up of something small that fills the frame (an insect, the middle of a flower, a water drop, texture); never a landscape, and not a whole animal or bird seen from a distance",
     "flowers": "flowers are a main subject",
     "plants": "leaves, succulents, ferns, moss, fruit on the plant or other plants (not just trees in a landscape)",
     "water": "water is a big part of the picture (sea, lake, river, waterfall, stream, pool)",
@@ -40,10 +40,10 @@ HINTS = {
     "desert": "desert, red rock, slot canyons, sand dunes, cactus country",
     "forest": "in or looking at a forest or woods",
     "snow": "snow or ice",
-    "night-sky": "a night sky with stars, the moon, the Milky Way or an aurora",
+    "night-sky": "a dark night sky with stars, the Milky Way, an aurora or the moon; not dusk, blue hour or a moon in a daytime sky",
     "sunset-sunrise": "the sun low at sunset or sunrise, or the colour in the sky around it",
-    "city": "a city: skylines, streets, buildings, architecture",
-    "vehicles": "cars, trucks, planes, boats or ships as a subject",
+    "city": "buildings, streets or a skyline are a main part of the picture; not a bridge, a lone house or a few distant lights",
+    "vehicles": "a car, truck, plane, boat or ship is a main subject; not small boats in a marina or far-off traffic",
     "trains": "trains, railways or model railways",
 }
 
@@ -108,7 +108,9 @@ def clean(cfg, tags) -> list[str]:
 # --- suggestions -------------------------------------------------------------------------------------
 
 def is_macro_lens(lens: str | None) -> bool:
-    return bool(lens) and bool(re.search(r"\bmacro\b", lens, re.I))
+    """A prime macro lens. Zooms that print "Macro" in the name (a 70-200 that focuses close) are not: what
+    they shoot is mostly not macro, so the vision pass decides for them."""
+    return bool(lens) and bool(re.search(r"\bmacro\b", lens, re.I)) and not re.search(r"\d\s*-\s*\d+\s*mm", lens)
 
 
 def rule_tags(cfg, row: sqlite3.Row, analysis: sqlite3.Row | None) -> tuple[list[str], list[str]]:

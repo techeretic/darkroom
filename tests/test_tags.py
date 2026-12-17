@@ -44,6 +44,8 @@ def test_rules_use_lens_animals_and_confident_scenes(setup):
     strong, _ = tags.rule_tags(cfg, _row(con, 1), _analysis(con, 1))
     assert strong == ["animals", "birds"]
     assert tags.rule_tags(cfg, _row(con, 3), None) == ([], [])
+    assert tags.is_macro_lens("FE 90mm F2.8 Macro G OSS") and tags.is_macro_lens("Laowa 100mm Macro")
+    assert not tags.is_macro_lens("FE 70-200mm F4 Macro G OSS II")  # a close-focusing zoom is not a macro lens
 
 
 def test_parse_reply_keeps_only_the_vocabulary(setup):
