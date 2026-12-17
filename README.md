@@ -444,6 +444,36 @@ flowchart LR
   `--extra '{"reasoning_effort": "low"}'` passes extra request fields; `[captions] max_tokens` leaves room
   for reasoning models, and inline `<think>` blocks are stripped.
 
+### 4¾ · Tags <sub>(optional)</sub>
+
+Tags let a site be browsed by kind of photo: every macro, every animal, everything with water in it. They
+come from a short, fixed list (`[tags] vocabulary`, slug = label), so every tag page is worth visiting. Like
+captions, tags are suggested, reviewed, and published only once approved.
+
+```bash
+darkroom tags suggest --rules-only                 # from the lens, analysis and scene labels; no model
+darkroom tags suggest --url http://localhost:8000/v1 --model my-vlm   # a vision model checks each photo
+darkroom tags review                               # toggle tag chips, approve on the review screen
+darkroom push --yes                                # approved tags go out with the manifest
+```
+
+- **Rules** use what darkroom already knows: a macro lens, animals found as the subject (birds get
+  `birds` too), and scene labels scored at least `[tags] scene_min`. Rules need no model, but scene labels
+  are guesses.
+- **Vision** (default) sends the same metadata-free JPEG as captions to any OpenAI-compatible endpoint and
+  lets the model choose **only from the list**; anything else in its reply is dropped. Strong rules (a
+  macro lens, an animal as the subject) are kept either way. `[tags] url` and `model` default to the
+  `[captions]` backend.
+- **Implied tags.** `[tags] implies` adds tags that always come along: `waterfalls`, `coast` and
+  `lakes-rivers` bring `water`; `birds` brings `animals`.
+- **Review.** The review screen shows every tag as a chip; click to toggle, then **Approve tags**.
+  From the terminal: `tags list`, `tags approve --all`, `tags set PHOTO "macro, flowers"` and `tags reject`.
+  `tags vocab` shows the list and how many picked photos carry each tag.
+
+The default list: animals, birds, macro, flowers, plants, water, ocean & coast, lakes & rivers,
+waterfalls, mountains, desert, forest, snow, night sky, sunset & sunrise, city, vehicles, trains. Replace it
+in config to fit your own archive.
+
 ### 5 · Build
 
 ```bash

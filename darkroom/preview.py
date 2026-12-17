@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import aesthetic, captions, curate, db, render
+from . import tags as tagging
 
 STATUSES = ("picked", "rejected", "new")
 _DATA = "preview.json"
@@ -59,6 +60,13 @@ def _caption(row: sqlite3.Row, d: sqlite3.Row | None, cands: list | None = None)
         out["candidates"] = [{"source": c["source"], "text": c["text"], "lint": json.loads(c["lint"] or "[]"),
                               "seconds": c["seconds"]} for c in cands]
     return out
+
+
+def _tags(row: sqlite3.Row, d: sqlite3.Row | None) -> dict:
+    """Published tags plus the open suggestion, for the review screen."""
+    return {"tags": tagging.published(row),
+            "suggested": json.loads(d["tags"]) if d is not None and d["status"] == "draft" else None,
+            "tag_status": d["status"] if d is not None else None, "tag_source": d["source"] if d is not None else None}
 
 
 def _reuse_publish_render(cfg, r, out: Path) -> None:
@@ -174,6 +182,15 @@ class _Handler(SimpleHTTPRequestHandler):
             finally:
                 con.close()
             return self._json(200, {str(i): _caption(rows[i], ds.get(i), cs.get(i)) for i in self.ids if i in rows})
+        if self.path == "/api/tags":
+            con = db.connect(self.db_path)
+            try:
+                rows = {r["id"]: r for r in con.execute("SELECT id, tags FROM photos")}
+                ds = tagging.drafts(con, ids=self.ids)
+            finally:
+                con.close()
+            return self._json(200, {"vocabulary": tagging.vocabulary(self.cfg),
+                                    "photos": {str(i): _tags(rows[i], ds.get(i)) for i in self.ids if i in rows}})
         if self.path == "/api/publish":
             if self.publisher is None:
                 return self._json(404, {"error": "publishing is off; start with --allow-publish"})
@@ -252,9 +269,41 @@ class _Handler(SimpleHTTPRequestHandler):
                 con.close()
         return self._json(200, {"id": pid, **_caption(row, d, cs)})
 
+    def _tag_post(self):
+        body = self._body()
+        if body is None:
+            return
+        try:
+            pid, action = int(body["id"]), body["action"]
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"error": "bad request"})
+        want = body.get("tags")
+        if pid not in self.ids or action not in ("approve", "reject") or (
+                want is not None and (not isinstance(want, list) or len(want) > 50
+                                      or not all(isinstance(t, str) and len(t) < 60 for t in want))):
+            return self._json(400, {"error": "unknown photo, action or tags"})
+        if self.publisher is not None and self.publisher.busy():
+            return self._json(409, {"error": "publishing is running; wait for it to finish"})
+        with self.lock:
+            con = db.connect(self.db_path)
+            try:
+                if action == "approve":
+                    tagging.approve(con, self.cfg, pid, want)
+                else:
+                    tagging.reject(con, pid)
+                row = con.execute("SELECT id, tags FROM photos WHERE id = ?", (pid,)).fetchone()
+                d = tagging.drafts(con, ids=[pid]).get(pid)
+            except tagging.TagError as e:
+                return self._json(409, {"error": str(e)})
+            finally:
+                con.close()
+        return self._json(200, {"id": pid, **_tags(row, d)})
+
     def do_POST(self):
         if self.path == "/api/publish":
             return self._publish()
+        if self.path == "/api/tag":
+            return self._tag_post()
         if self.path == "/api/caption":
             return self._caption_post()
         if self.path != "/api/mark":

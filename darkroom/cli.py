@@ -426,7 +426,7 @@ def review(
         console.print(f"re-opening round [bold]{name}[/bold]: {len(rows)} photos")
     else:
         if preset:
-            if preset not in known and preset != "captions":
+            if preset not in known and preset not in ("captions", "tags"):
                 fail(f"unknown preset {preset!r}; choose from {', '.join(known)}")
             filters = {**known.get(preset, {}), **filters}
         if not (filters or patterns):
@@ -1251,6 +1251,190 @@ def captions_review(
     keys = [r["public_id"] or str(r["id"]) for r in state.con.execute(
         f"SELECT id, public_id FROM photos WHERE id IN ({','.join('?' * len(open_ids))})", open_ids)]
     review(patterns=keys, preset="captions", round_name=round_name or f"captions-{db.now()[:10]}",
+           album=None, category=None, people=None, species=None, scene=None, best_of_group=False, min_score=None,
+           include_decided=True, allow_people=True, no_analyze=True, serve=True, allow_publish=False, list_=False,
+           max_photos=max(300, len(keys)), jobs=jobs, host=host, port=port)
+
+
+# --- tags --------------------------------------------------------------------------------------------
+
+tags_app = typer.Typer(no_args_is_help=True, help="Tag photos from a fixed list (macro, animals, water...), "
+                                                   "review the suggestions, and publish only approved ones.")
+app.add_typer(tags_app, name="tags")
+
+
+@tags_app.command("vocab")
+def tags_vocab():
+    """The tag list ([tags] vocabulary) and how many picked photos carry each tag."""
+    from . import tags as tg
+
+    con, cfg = state.con, state.cfg
+    n = tg.counts(con, cfg)
+    t = Table("tag", "label", "implies", "photos")
+    for k, label in tg.vocabulary(cfg).items():
+        t.add_row(k, label, ", ".join(cfg["tags"]["implies"].get(k, [])), str(n[k]))
+    console.print(t)
+
+
+@tags_app.command("suggest")
+def tags_suggest(
+    patterns: PatternsArg = None, album: AlbumOpt = None,
+    status: Annotated[str, typer.Option("--status", "-s", help="new | picked | rejected")] = "picked",
+    vision: Annotated[bool, typer.Option("--vision/--rules-only", help="Ask the vision model too (default), or use "
+                                         "only rules from metadata and analysis")] = True,
+    include_tagged: Annotated[bool, typer.Option("--include-tagged", help="Also suggest for photos that already "
+                                                 "have published tags")] = False,
+    redo: Annotated[bool, typer.Option("--redo", help="Replace open suggestions (never approved ones)")] = False,
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 100000,
+    jobs: Annotated[int, typer.Option("--jobs", "-j", min=1, help="Vision requests at once")] = 8,
+    url: Annotated[Optional[str], typer.Option("--url", help="Override [tags] url for this run")] = None,
+    model: Annotated[Optional[str], typer.Option("--model", help="Override [tags] model for this run")] = None,
+    extra: Annotated[Optional[str], typer.Option("--extra", help='Extra request fields as JSON')] = None,
+):
+    """Suggest tags. Suggestions are stored, never published, until approved.
+
+    \b
+    darkroom tags suggest --rules-only        # no model needed
+    darkroom tags suggest --url http://127.0.0.1:8000/v1 --model my-vlm
+    darkroom tags review                      # then check them on the review screen
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import tags as tg
+
+    con, cfg = state.con, state.cfg
+    if url:
+        cfg["tags"]["url"] = url
+    if model:
+        cfg["tags"]["model"] = model
+    if extra:
+        try:
+            cfg["tags"]["extra"] = {**cfg["tags"]["extra"], **json.loads(extra)}
+        except (ValueError, TypeError):
+            fail("--extra must be a JSON object")
+    rows = _selection(patterns, album, status=status, require_filter=False)
+    if not include_tagged:
+        rows = [r for r in rows if not tg.published(r)]
+    have = tg.drafts(con)
+    rows = [r for r in rows if r["id"] not in have or (redo and have[r["id"]]["status"] != "approved")][:limit]
+    if not rows:
+        fail("nothing to tag (photos with tags or a suggestion are skipped; see --include-tagged, --redo)")
+    found = curate.analysis_by_photo(con)
+
+    def one(r):
+        try:
+            return r, tg.suggest(cfg, r, found.get(r["id"]), vision), None
+        except tg.TagError as e:
+            return r, None, str(e)
+
+    ok = bad = 0
+    with _progress() as prog, ThreadPoolExecutor(jobs if vision else 1) as ex:
+        task = prog.add_task("tagging", total=len(rows))
+        for r, res, e in ex.map(one, rows):
+            if res is None:
+                bad += 1
+                err.print(f"[yellow]{r['id']}[/yellow] {e}")
+                if bad >= 5 and not ok:
+                    fail("the vision backend keeps failing; check [tags] url/model, or use --rules-only")
+            else:
+                tg.save(con, r["id"], res[0], res[1], replace=redo)
+                ok += 1
+            prog.advance(task)
+    console.print(f"suggested tags for {ok} photo(s)" + (f", {bad} failed" if bad else "")
+                  + "; check them with: darkroom tags review")
+
+
+@tags_app.command("list")
+def tags_list(status: Annotated[Optional[str], typer.Option("--status", "-s", help="draft | approved | rejected")] = "draft",
+              tag: Annotated[Optional[str], typer.Option("--tag", "-t", help="Only suggestions with this tag")] = None,
+              limit: Annotated[int, typer.Option("--limit", "-n")] = 50):
+    """List tag suggestions."""
+    from . import tags as tg
+
+    con = state.con
+    rows = [(pid, d) for pid, d in tg.drafts(con, status).items() if not tag or tag in json.loads(d["tags"])]
+    t = Table("id", "photo", "status", "tags", "source")
+    for pid, d in rows[:limit]:
+        p = con.execute("SELECT public_id, path FROM photos WHERE id = ?", (pid,)).fetchone()
+        t.add_row(str(pid), p["public_id"] or Path(p["path"]).name, d["status"], ", ".join(json.loads(d["tags"])),
+                  d["source"] or "")
+    console.print(t)
+    if len(rows) > limit:
+        console.print(f"… {len(rows) - limit} more (use --limit)")
+
+
+@tags_app.command("approve")
+def tags_approve(
+    photos: Annotated[Optional[list[str]], typer.Argument(help="Photo ids or public ids")] = None,
+    all_open: Annotated[bool, typer.Option("--all", help="Approve every open suggestion")] = False,
+):
+    """Make suggestions the published tags (they go live on the next push)."""
+    from . import tags as tg
+
+    con, cfg = state.con, state.cfg
+    if all_open:
+        ids = list(tg.drafts(con, "draft"))
+    elif photos:
+        ids = _ids(con, photos)
+    else:
+        fail("name photos, or use --all")
+    done = 0
+    for pid in ids:
+        try:
+            tg.approve(con, cfg, pid)
+            done += 1
+        except tg.TagError as e:
+            err.print(f"[yellow]skipped[/yellow] {e}")
+    console.print(f"approved tags for {done} photo(s); publish them with: darkroom push --yes")
+
+
+@tags_app.command("set")
+def tags_set(
+    photo: Annotated[str, typer.Argument(help="Photo id or public id")],
+    tags: Annotated[str, typer.Argument(help="Comma-separated tags (slugs or labels); empty clears them")],
+):
+    """Set a photo's published tags directly."""
+    from . import tags as tg
+
+    con, cfg = state.con, state.cfg
+    pid = _ids(con, [photo])[0]
+    try:
+        out = tg.approve(con, cfg, pid, [t for t in tags.split(",") if t.strip()])
+    except tg.TagError as e:
+        fail(str(e))
+    console.print(f"{photo}: {', '.join(out) or '(no tags)'}")
+
+
+@tags_app.command("reject")
+def tags_reject(photos: Annotated[list[str], typer.Argument(help="Photo ids or public ids")]):
+    """Drop suggestions. Published tags stay as they are."""
+    from . import tags as tg
+
+    con = state.con
+    for pid in _ids(con, photos):
+        try:
+            tg.reject(con, pid)
+        except tg.TagError as e:
+            err.print(f"[yellow]skipped[/yellow] {e}")
+    console.print("done")
+
+
+@tags_app.command("review")
+def tags_review(
+    round_name: Annotated[Optional[str], typer.Option("--round", "-r")] = None,
+    host: Annotated[str, typer.Option(help="Address to listen on; keep it private")] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 8790,
+    jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
+):
+    """Open the review screen on every photo with an open tag suggestion, to fix and approve them."""
+    from . import tags as tg
+
+    open_ids = list(tg.drafts(state.con, "draft"))
+    if not open_ids:
+        fail("no open tag suggestions (darkroom tags suggest)")
+    keys = [r["public_id"] or str(r["id"]) for r in state.con.execute(
+        f"SELECT id, public_id FROM photos WHERE id IN ({','.join('?' * len(open_ids))})", open_ids)]
+    review(patterns=keys, preset="tags", round_name=round_name or f"tags-{db.now()[:10]}",
            album=None, category=None, people=None, species=None, scene=None, best_of_group=False, min_score=None,
            include_decided=True, allow_people=True, no_analyze=True, serve=True, allow_publish=False, list_=False,
            max_photos=max(300, len(keys)), jobs=jobs, host=host, port=port)

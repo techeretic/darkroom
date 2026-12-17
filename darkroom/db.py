@@ -118,6 +118,15 @@ CREATE TABLE IF NOT EXISTS caption_candidates (
   created  TEXT NOT NULL,
   PRIMARY KEY (photo_id, source)
 );
+-- Tag suggestions (darkroom tags): one per photo. Only `approve` copies them into photos.tags.
+CREATE TABLE IF NOT EXISTS tag_drafts (
+  photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  tags     TEXT NOT NULL,                  -- JSON list of vocabulary slugs
+  status   TEXT NOT NULL DEFAULT 'draft',  -- draft | approved | rejected
+  source   TEXT,                           -- rules | vision+rules | import | edit
+  created  TEXT NOT NULL,
+  updated  TEXT NOT NULL
+);
 -- Tiny greyscale layout (32x32, mean-removed, unit norm, float16) for duplicate checks (darkroom groups).
 CREATE TABLE IF NOT EXISTS layouts (
   photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
