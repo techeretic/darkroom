@@ -13,6 +13,9 @@ commands or config. The reasoning behind each change is in the [decision log](do
   analysis and scene labels, plus an optional vision model that may only choose from the list. `review`
   shows tag chips on the review screen. `approve`, `set`, `list`, `reject` and `vocab` work from the
   terminal. Only approved tags reach `photos.tags` and the manifest.
+- **Photos from other tools are kept** ([D-032](docs/DECISIONS.md#d-032)): `push` and the review screen no longer
+  drop published photos this database doesn't know, and `--prune` leaves their files alone. Opt out with
+  `--remove-unknown` or `[r2] keep_unknown = false`. **Changed default:** `--prune` used to delete such files.
 
 ## [0.2.0] - 2026-12-14
 

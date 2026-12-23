@@ -75,6 +75,33 @@ def build(con: sqlite3.Connection, cfg) -> tuple[list[dict], list[dict]]:
     return photos, ordered
 
 
+def add_unknown(photos: list[dict], albums: list[dict], live_photos: list[dict], live_albums: list[dict],
+                known: set[str]) -> tuple[list[dict], list[dict], list[dict]]:
+    """Carry over live entries whose id is not in `known` (published by something other than this database).
+
+    Entries are kept exactly as they are. Returns (all photos, all albums, the kept entries).
+    """
+    kept = [p for p in live_photos if p["id"] not in known]
+    if not kept:
+        return photos, albums, []
+    merged = {a["id"]: dict(a) for a in albums}
+    live = {a["id"]: a for a in live_albums}
+    kept_ids = {p["id"] for p in kept}
+    for p in kept:
+        a = merged.get(p["album"])
+        if a is None:
+            a = dict(live.get(p["album"]) or {"id": p["album"], "title": p["title"], "year": (p.get("taken") or "")[:4] or None})
+            a["count"] = 0
+            if a.get("cover") not in kept_ids:  # the old cover may be a photo that is no longer published
+                a["cover"] = p["id"]
+            merged[p["album"]] = a
+        a["count"] += 1
+    # Both sorts are stable, so this database's own order is unchanged.
+    every = sorted([*photos, *kept], key=lambda p: p.get("taken") or "", reverse=True)
+    ordered = sorted(merged.values(), key=lambda a: (a["year"] or "", a["title"]), reverse=True)
+    return every, ordered, kept
+
+
 REQUIRED = {
     "id": str, "slug": str, "title": str, "album": str, "width": int, "height": int, "base": str,
     "widths": list, "formats": list, "lqip": str, "color": str, "alt": str, "exif": dict,

@@ -32,6 +32,7 @@ bucket = "photos"
 endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
 cdn = "https://img.example.com"
 upload_jobs = 8          # files uploaded at once; raise it if your upload link has room
+# keep_unknown = true    # keep photos another tool published to this bucket (push --remove-unknown overrides it once)
 # Keys come from the environment: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 
 [paths]
