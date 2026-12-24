@@ -38,6 +38,7 @@ Status: **Accepted**, **Proposed** (recommended, not yet confirmed), **Open** (u
 | [D-029](#d-029) | Captions are drafted, linted and approved before they publish | Accepted |
 | [D-030](#d-030) | Comparing caption sources happens blind, on the review screen | Accepted |
 | [D-031](#d-031) | Tags come from a short fixed list, suggested and then approved | Accepted |
+| [D-032](#d-032) | `push` keeps published photos the database doesn't know | Accepted |
 
 ---
 
@@ -298,6 +299,13 @@ auto-rejecting all but the suggested keeper (too often both frames are worth kee
 **Why:** The point is browsing ("every macro", "everything with water"), which needs every tag to have enough photos and one spelling. A model left to invent hashtags produces hundreds of one-photo tags. Scene labels alone are too unreliable to publish unread, so tags go through the same review screen as captions.
 
 **Alternatives:** Free hashtags in captions (inconsistent, clutters the text); publishing raw scene labels (wrong too often, and the names suit a classifier, not a visitor); Lightroom keywords only (most of the archive has none).
+
+### D-032
+**Decision:** `push` reads the published manifest first and carries over every photo whose id this database has never used. `--prune` only deletes files of ids it does know. On by default (`[r2] keep_unknown`), including on the review screen; `--remove-unknown` turns it off for one run. The manifest upload is conditional on the version that was read.
+
+**Why:** the database used to be treated as the only source of truth, so a photo published by another tool vanished from the site on the next push, and `--prune` deleted its files. Unpicked and rejected photos keep their id in the database, so D-022 still works for them. Failing to read the manifest is an error, because guessing "empty" would remove photos.
+
+**Alternatives:** Opt-in only (the first forgotten flag loses photos); a separate manifest for other tools (every site and app would have to read it); importing those photos into the database (it needs their source files).
 
 ### D-015 / D-024 addendum (2026-12-14): owner overrides
 A held photo can still be published when the owner, after seeing why it was held, explicitly keeps it. Holds are advice, not vetoes. The override is recorded with the round's marks.

@@ -525,12 +525,20 @@ darkroom manifest       # photos.json + albums.json into [site] manifest_dir
 darkroom push           # dry run: list what would upload
 darkroom push --yes     # upload missing objects, then the manifest
 darkroom push --yes --prune   # …then delete images the manifest no longer uses
+darkroom push --yes --remove-unknown    # …also drop photos this database doesn't know (kept by default)
 darkroom push --yes --refresh-headers   # fix download file names after renaming albums or titles
 ```
 
 `push` only sends objects the bucket doesn't have yet. Re-rendering (a new licence, credit, focal
 point or quality setting) writes new content-hashed folders, and unpicking or rejecting a photo
 drops it from the manifest; `--prune` removes what is left behind, after the new manifest is up.
+
+**Photos added by something else are safe.** If another tool also publishes to the bucket, `push` keeps every
+photo whose id this database has never used: it stays in `photos.json` and `albums.json`, and `--prune` leaves its
+files alone. The review screen's Publish does the same. Photos you unpick or reject are known, so they still go.
+Switch it off with `[r2] keep_unknown = false`, or for one run with `--remove-unknown`. If the published manifest
+can't be read, or changes while a publish is running, `push` stops instead of overwriting it.
+
 Images go up several at a time (`[r2] upload_jobs`, default 8, or `--jobs`); the manifest is sent
 last and only if every image succeeded. Credentials come from the environment:
 

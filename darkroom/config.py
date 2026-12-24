@@ -60,6 +60,7 @@ DEFAULTS: dict = {
         "cdn": "https://img.example.com",
         "prefix": "p",
         "upload_jobs": 8,
+        "keep_unknown": True,  # leave alone published photos this database has never heard of
     },
     "paths": {
         "state": "~/.local/share/darkroom",  # SQLite database

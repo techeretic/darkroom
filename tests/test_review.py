@@ -118,7 +118,17 @@ class FakeS3:
     def __init__(self, existing=None):
         self.objects = dict(existing or {})
         self.writes: list[str] = []
+        self.bodies: dict[str, bytes] = {}
         self.lock = threading.Lock()
+
+    def get_object(self, Bucket, Key):
+        import io
+
+        if Key not in self.bodies:
+            e = Exception("not found")
+            e.response = {"Error": {"Code": "NoSuchKey"}}
+            raise e
+        return {"Body": io.BytesIO(self.bodies[Key]), "ETag": '"1"'}
 
     def get_paginator(self, _):
         objs = self.objects
@@ -177,7 +187,10 @@ def test_screen_marks_and_publishes(setup, tmp_path):
     data = json.loads((out / "preview.json").read_text())
     assert data["meta"]["round"] == "r1" and all("why" in p for p in data["photos"])
 
-    s3 = FakeS3({"p/old/x/w300.avif": 10})  # something online that no pick uses any more
+    con.execute("UPDATE photos SET public_id = 'old' WHERE id = 3")
+    con.commit()
+    s3 = FakeS3({"p/old/x/w300.avif": 10,      # online, but no longer picked: deleted
+                 "p/phone1/x/w300.avif": 10})  # put there by another tool: kept
     pub = review.Publisher(cfg, client_factory=lambda: s3, jobs=1)
     server = preview.make_server(cfg, out, "127.0.0.1", 0, round_name="r1", publisher=pub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -204,6 +217,7 @@ def test_screen_marks_and_publishes(setup, tmp_path):
         uploads = [w for w in s3.writes if not w.startswith("-")]
         assert uploads[-2:] == ["manifest/photos.json", "manifest/albums.json"]  # manifest after every image
         assert s3.writes[-1] == "-p/old/x/w300.avif" and "p/old/x/w300.avif" not in s3.objects
+        assert "p/phone1/x/w300.avif" in s3.objects
         assert con.execute("SELECT pushed_at FROM photos WHERE id = 1").fetchone()[0] is not None
         # the token is single-use
         assert _call(base, "/api/publish", {"step": "run", "confirm": True, "token": st["token"]})[0] == 409

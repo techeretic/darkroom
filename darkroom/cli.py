@@ -552,12 +552,18 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
                                                            "longer uses (old renders, unpicked photos)")] = False,
          refresh_headers: Annotated[bool, typer.Option("--refresh-headers", help="Also fix download file names "
                                                      "on objects already uploaded (after a title change)")] = False,
+         keep_unknown: Annotated[Optional[bool], typer.Option("--keep-unknown/--remove-unknown", help="Keep, or drop, "
+                                                     "published photos this database doesn't know, such as ones "
+                                                     "added by another tool (default: \\[r2] keep_unknown, on)")] = None,
          jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Files to upload at once "
                                                                          "(default: \\[r2] upload_jobs)")] = None):
     """Upload missing rendered files and the manifest to R2. Dry run unless --yes.
 
     With --prune, objects under the image prefix that the new manifest doesn't reference are deleted after
     the upload, so the published manifest never points at a missing file.
+
+    Photos in the bucket that this database has never heard of are kept: they stay in the manifest, and
+    --prune leaves their files alone. --remove-unknown turns that off for one run.
     """
     bucket = state.cfg["r2"]["bucket"]
     try:
@@ -568,13 +574,16 @@ def push(yes: Annotated[bool, typer.Option("--yes", "-y", help="Actually upload 
         console.print(f"[yellow]{e}[/yellow]\n(dry run without R2 access: counting every object as missing)")
         s3 = None
     try:
-        prep = push_mod.prepare(state.con, state.cfg, s3, prune=prune)
+        prep = push_mod.prepare(state.con, state.cfg, s3, prune=prune, keep_unknown=keep_unknown)
     except push_mod.PushError as e:
         fail(str(e))
     objs, todo, old, remote = prep.objs, prep.todo, prep.old, prep.remote
     sm = prep.summary()
     console.print(f"{sm['photos']} photos → {sm['objects']} objects; {sm['upload']} to upload "
                   f"({human_bytes(sm['upload_bytes'])}) to r2://{bucket} ({state.cfg['r2']['cdn']})")
+    if sm["kept_unknown"] or sm["kept_unknown_files"]:
+        console.print(f"keeping {sm['kept_unknown']} published photo(s) this database doesn't know"
+                      + (f", and {sm['kept_unknown_files']} file(s) --prune would otherwise delete" if prune else ""))
     if prune:
         console.print(f"{sm['delete']} remote object(s) no longer used will be deleted ({human_bytes(sm['delete_bytes'])})")
     if not yes:
